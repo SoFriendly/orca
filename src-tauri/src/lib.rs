@@ -2897,6 +2897,8 @@ enum ClaudeContent {
 enum ClaudeContentBlock {
     #[serde(rename = "text")]
     Text { text: String },
+    #[serde(rename = "thinking")]
+    Thinking { thinking: String, signature: String },
     #[serde(rename = "tool_use")]
     ToolUse {
         id: String,
@@ -2917,8 +2919,8 @@ struct ClaudeRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     system: Option<String>,
     messages: Vec<ClaudeMessage>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    temperature: Option<f32>,
+    // Current Claude models 400 on non-default temperature; effort is the speed/cost knob
+    output_config: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<ClaudeTool>>,
 }
@@ -2941,12 +2943,17 @@ struct ClaudeResponse {
 enum ClaudeResponseBlock {
     #[serde(rename = "text")]
     Text { text: String },
+    // Thinking is on by default on current models; must be passed back unchanged in tool loops
+    #[serde(rename = "thinking")]
+    Thinking { thinking: String, signature: String },
     #[serde(rename = "tool_use")]
     ToolUse {
         id: String,
         name: String,
         input: serde_json::Value,
     },
+    #[serde(other)]
+    Other,
 }
 
 // --- Provider configuration ---
@@ -2980,9 +2987,9 @@ fn get_provider_config(provider: &str) -> ProviderConfig {
             nlt_model: "claude-sonnet-5-5".into(),
             is_claude: true,
             use_max_completion_tokens: false,
-            supports_temperature: true,
-            commit_max_tokens: 200,
-            nlt_max_tokens: 1024,
+            supports_temperature: false,
+            commit_max_tokens: 2048,  // thinking is always on and counts against the limit
+            nlt_max_tokens: 4096,
         },
         _ => ProviderConfig { // "groq" default
             endpoint: "https://api.groq.com/openai/v1/chat/completions".into(),
@@ -3005,7 +3012,6 @@ async fn claude_simple_request(
     endpoint: &str,
     system: Option<&str>,
     user_message: &str,
-    temperature: f32,
     max_tokens: u32,
 ) -> Result<String, String> {
     let request = ClaudeRequest {
@@ -3016,7 +3022,7 @@ async fn claude_simple_request(
             role: "user".into(),
             content: ClaudeContent::Text(user_message.into()),
         }],
-        temperature: Some(temperature),
+        output_config: serde_json::json!({ "effort": "low" }),
         tools: None,
     };
 
@@ -3398,7 +3404,7 @@ Keep the description brief or empty if the subject is self-explanatory."#,
     let content = if config.is_claude {
         claude_simple_request(
             &client, &api_key, &config.commit_model, &config.endpoint,
-            None, &prompt, 0.3, 200,
+            None, &prompt, config.commit_max_tokens,
         ).await?
     } else {
         // OpenAI-compatible path (Groq, OpenAI)
@@ -3985,10 +3991,10 @@ async fn ai_shell_command(
 
             let claude_request = ClaudeRequest {
                 model: prov_config.nlt_model.clone(),
-                max_tokens: 1024,
+                max_tokens: prov_config.nlt_max_tokens,
                 system: Some(system_prompt.clone()),
                 messages: claude_messages.clone(),
-                temperature: Some(0.1),
+                output_config: serde_json::json!({ "effort": "low" }),
                 tools: Some(claude_tools.clone()),
             };
 
@@ -4017,12 +4023,16 @@ async fn ai_shell_command(
 
             if stop_reason == "tool_use" && !tool_uses.is_empty() {
                 // Build assistant message with all response blocks
-                let assistant_blocks: Vec<ClaudeContentBlock> = claude_response.content.iter().map(|b| {
+                let assistant_blocks: Vec<ClaudeContentBlock> = claude_response.content.iter().filter_map(|b| {
                     match b {
-                        ClaudeResponseBlock::Text { text } => ClaudeContentBlock::Text { text: text.clone() },
-                        ClaudeResponseBlock::ToolUse { id, name, input } => ClaudeContentBlock::ToolUse {
+                        ClaudeResponseBlock::Text { text } => Some(ClaudeContentBlock::Text { text: text.clone() }),
+                        ClaudeResponseBlock::Thinking { thinking, signature } => Some(ClaudeContentBlock::Thinking {
+                            thinking: thinking.clone(), signature: signature.clone(),
+                        }),
+                        ClaudeResponseBlock::ToolUse { id, name, input } => Some(ClaudeContentBlock::ToolUse {
                             id: id.clone(), name: name.clone(), input: input.clone(),
-                        },
+                        }),
+                        ClaudeResponseBlock::Other => None,
                     }
                 }).collect();
 

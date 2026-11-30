@@ -1385,6 +1385,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
       setCommitDescription(suggestion.description);
     } catch (error) {
       console.error("Failed to generate commit message:", error);
+      toast.error(`AI commit message failed: ${error}`);
       // Fallback to a simple message
       const fileNames = selectedDiffs.map(d => d.path.split('/').pop()).join(', ');
       setCommitSubject(`Update ${fileNames}`);
