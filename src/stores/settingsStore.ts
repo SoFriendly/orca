@@ -203,6 +203,12 @@ export const useSettingsStore = create<SettingsState>()(
         if (state && (state.theme as string) === 'tokyo') {
           state.theme = 'dark';
         }
+        // Drop saved models that were retired from the picker so the provider default applies
+        const RETIRED_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'gpt-5.2-2025-12-11',
+          'gpt-5-mini-2025-08-07', 'claude-sonnet-4-5-20250929', 'claude-haiku-4-5-20251001'];
+        if (state?.aiModel && RETIRED_MODELS.includes(state.aiModel)) {
+          state.aiModel = undefined;
+        }
         // Apply saved theme on load
         if (state?.theme) {
           applyTheme(state.theme, state.customTheme);

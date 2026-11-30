@@ -2966,8 +2966,8 @@ fn get_provider_config(provider: &str) -> ProviderConfig {
     match provider {
         "openai" => ProviderConfig {
             endpoint: "https://api.openai.com/v1/chat/completions".into(),
-            commit_model: "gpt-5-mini-2025-08-07".into(),
-            nlt_model: "gpt-5.2-2025-12-11".into(),
+            commit_model: "gpt-6-luna".into(),
+            nlt_model: "gpt-6.2-sol".into(),
             is_claude: false,
             use_max_completion_tokens: true,
             supports_temperature: false,
@@ -2976,8 +2976,8 @@ fn get_provider_config(provider: &str) -> ProviderConfig {
         },
         "claude" => ProviderConfig {
             endpoint: "https://api.anthropic.com/v1/messages".into(),
-            commit_model: "claude-sonnet-4-5-20250929".into(),
-            nlt_model: "claude-sonnet-4-5-20250929".into(),
+            commit_model: "claude-haiku-5-5".into(),
+            nlt_model: "claude-sonnet-5-5".into(),
             is_claude: true,
             use_max_completion_tokens: false,
             supports_temperature: true,
@@ -2986,13 +2986,13 @@ fn get_provider_config(provider: &str) -> ProviderConfig {
         },
         _ => ProviderConfig { // "groq" default
             endpoint: "https://api.groq.com/openai/v1/chat/completions".into(),
-            commit_model: "llama-3.1-8b-instant".into(),
-            nlt_model: "llama-3.3-70b-versatile".into(),
+            commit_model: "openai/gpt-oss-20b".into(),
+            nlt_model: "openai/gpt-oss-120b".into(),
             is_claude: false,
             use_max_completion_tokens: false,
             supports_temperature: true,
-            commit_max_tokens: 200,
-            nlt_max_tokens: 1024,
+            commit_max_tokens: 2048,  // gpt-oss reasons; thinking counts against the limit
+            nlt_max_tokens: 4096,
         },
     }
 }

@@ -81,16 +81,16 @@ const THEMES: ThemeInfo[] = [
 
 const AI_MODELS: Record<AiProviderType, { value: string; label: string }[]> = {
   groq: [
-    { value: "llama-3.3-70b-versatile", label: "Llama 3.3 70B" },
-    { value: "llama-3.1-8b-instant", label: "Llama 3.1 8B" },
+    { value: "openai/gpt-oss-120b", label: "GPT-OSS 120B" },
+    { value: "openai/gpt-oss-20b", label: "GPT-OSS 20B" },
   ],
   openai: [
-    { value: "gpt-5.2-2025-12-11", label: "GPT-5.2" },
-    { value: "gpt-5-mini-2025-08-07", label: "GPT-5 Mini" },
+    { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+    { value: "gpt-6-luna", label: "GPT-6 Luna" },
   ],
   claude: [
-    { value: "claude-sonnet-4-5-20250929", label: "Claude Sonnet" },
-    { value: "claude-haiku-4-5-20251001", label: "Claude Haiku" },
+    { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+    { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
   ],
 };
 
