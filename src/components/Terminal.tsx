@@ -6,6 +6,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { ImageAddon } from "@xterm/addon-image";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { DELETE_INPUT_LINE } from "@/lib/terminalSessions";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -119,6 +120,8 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
   const fitAddonRef = useRef<FitAddon | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const linkProviderRef = useRef<FilePathLinkProvider | null>(null);
+  const ptyResizedRemotelyRef = useRef(false);
+  const syncPtySizeRef = useRef<((force?: boolean) => void) | null>(null);
   const [terminalId, setTerminalId] = useState<string | null>(null);
   const mountedRef = useRef(false);
   const hasInitializedRef = useRef(false);
@@ -466,8 +469,15 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
         terminal.write(bytes);
       });
 
+      const unlistenRemoteResize = await listen<{ id: string }>("terminal-remote-resized", ({ payload }) => {
+        if (payload?.id === activeId) {
+          ptyResizedRemotelyRef.current = true;
+        }
+      });
+
       if (!mountedRef.current) {
         unlisten();
+        unlistenRemoteResize();
         terminal.dispose();
         if (!id) invoke("kill_terminal", { id: activeId }).catch(() => {});
         return;
@@ -483,6 +493,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
         // probe with OK, and Claude Code would then switch from the iTerm2 protocol to
         // Kitty unicode placeholders, which the addon can't draw. Codex never asks.
         if (data.startsWith("\x1b_G")) return;
+        if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
         invoke("write_terminal", { id: activeId, data }).catch(() => {});
         if (isAssistant) return;
 
@@ -514,22 +525,33 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
           }
         }
       });
-      const resizeDisposable = terminal.onResize(({ cols, rows }) => invoke("resize_terminal", { id: activeId, cols, rows }).catch(() => {}));
-
       let lastCols = cols, lastRows = rows, fitTimer: ReturnType<typeof setTimeout> | null = null;
       let lastWidth = container.offsetWidth;
-      const safeFit = () => {
+      const resizeDisposable = terminal.onResize(({ cols: nextCols, rows: nextRows }) => {
+        lastCols = nextCols;
+        lastRows = nextRows;
+        ptyResizedRemotelyRef.current = false;
+        invoke("resize_terminal", { id: activeId, cols: nextCols, rows: nextRows }).catch(() => {});
+      });
+
+      const safeFit = (force = false) => {
         try {
           if (container.offsetWidth > 0 && container.offsetHeight > 0) {
             fitAddon.fit();
-            if (terminal.cols !== lastCols || terminal.rows !== lastRows) {
+            if (
+              terminal.cols >= 5 &&
+              terminal.rows >= 2 &&
+              (force || ptyResizedRemotelyRef.current || terminal.cols !== lastCols || terminal.rows !== lastRows)
+            ) {
               lastCols = terminal.cols; lastRows = terminal.rows;
+              ptyResizedRemotelyRef.current = false;
               invoke("resize_terminal", { id: activeId, cols: terminal.cols, rows: terminal.rows }).catch(() => {});
             }
           }
         } catch {}
       };
-      const debouncedFit = () => { if (fitTimer) clearTimeout(fitTimer); fitTimer = setTimeout(safeFit, 50); };
+      syncPtySizeRef.current = safeFit;
+      const debouncedFit = () => { if (fitTimer) clearTimeout(fitTimer); fitTimer = setTimeout(() => safeFit(false), 50); };
 
       const ro = new ResizeObserver(() => {
         // Only refit on width changes — height changes disrupt scroll position
@@ -541,6 +563,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
       });
       ro.observe(container);
       window.addEventListener("resize", debouncedFit);
+      document.fonts?.addEventListener("loadingdone", debouncedFit);
 
       const handlePaste = (e: ClipboardEvent) => { e.preventDefault(); const t = e.clipboardData?.getData("text"); if (t) invoke("write_terminal", { id: activeId, data: t }).catch(() => {}); };
       container.addEventListener('paste', handlePaste);
@@ -548,12 +571,15 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
 
       cleanupRef.current = () => {
         if (fitTimer) clearTimeout(fitTimer);
+        syncPtySizeRef.current = null;
         dataDisposable.dispose(); resizeDisposable.dispose(); ro.disconnect();
         window.removeEventListener("resize", debouncedFit);
+        document.fonts?.removeEventListener("loadingdone", debouncedFit);
         container.removeEventListener('paste', handlePaste);
         container.removeEventListener("copy", handleCopy, true);
         container.removeEventListener('contextmenu', handleContextMenu as EventListener);
         unlisten();
+        unlistenRemoteResize();
         terminal.dispose();
         if (!id) invoke("kill_terminal", { id: activeId }).catch(() => {});
       };
@@ -589,27 +615,35 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
     if (visible && terminalRef.current && fitAddonRef.current && terminalId) {
       terminalRef.current.focus();
       const t = setTimeout(() => {
-        try {
-          fitAddonRef.current?.fit();
-          if (terminalRef.current) invoke("resize_terminal", { id: terminalId, cols: terminalRef.current.cols, rows: terminalRef.current.rows }).catch(() => {});
-        } catch {}
+        syncPtySizeRef.current?.(true);
       }, 100);
       return () => clearTimeout(t);
     }
   }, [visible, terminalId]);
 
-  // Window focus
+  // Window focus: reclaim PTY geometry if a phone resized it, and focus if requested
   useEffect(() => {
-    if (!autoFocusOnWindowFocus || !visible || !terminalRef.current) return;
-    const unlisten = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload && terminalRef.current) terminalRef.current.focus(); });
+    if (!visible || !terminalId) return;
+    const unlisten = getCurrentWindow().onFocusChanged(({ payload }) => {
+      if (!payload) return;
+      if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
+      if (autoFocusOnWindowFocus && terminalRef.current) terminalRef.current.focus();
+    });
     return () => { unlisten.then(fn => fn()); };
-  }, [visible, autoFocusOnWindowFocus]);
+  }, [visible, terminalId, autoFocusOnWindowFocus]);
 
 
   return (
     <>
       <div className="h-full w-full p-1" style={{ transform: "translateZ(0)" }}
-        onClick={() => { closeContextMenu(); terminalRef.current?.focus(); }}
+        onPointerDown={() => {
+          if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
+        }}
+        onClick={() => {
+          closeContextMenu();
+          if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
+          terminalRef.current?.focus();
+        }}
         onMouseUp={() => {
           const p = (window as any).__draggedFilePath;
           if (p && terminalId) { invoke("write_terminal", { id: terminalId, data: p + " " }); (window as any).__draggedFilePath = undefined; terminalRef.current?.focus(); }

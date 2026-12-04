@@ -548,12 +548,38 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     refit();
     for (const chunk of store.getOutput(terminalId)) term.write(chunk);
     const unsubscribe = store.subscribe(terminalId, (chunk) => term.write(chunk));
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        lastSize = "";
-        refit();
+    let detached = false;
+    const detach = () => {
+      if (detached) return;
+      detached = true;
+      useConnectionStore.getState().detachTerminal(terminalId);
+      store.clearOutput(terminalId);
+    };
+    const reattach = () => {
+      if (useConnectionStore.getState().status !== "connected") return;
+      lastSize = "";
+      refit();
+      if (detached) {
+        detached = false;
+        term.reset();
+        useConnectionStore.getState().attachTerminal(terminalId, true);
       }
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        // Release the shared PTY back to the desktop while the phone is locked or in another app.
+        detach();
+      } else if (document.visibilityState === "visible") {
+        reattach();
+      }
+    };
+    const unsubConn = useConnectionStore.subscribe((state, prev) => {
+      if (state.status !== "connected") {
+        detached = true;
+      } else if (prev.status !== "connected" && document.visibilityState === "visible") {
+        reattach();
+      }
+    });
     const observer = new ResizeObserver(refit);
     observer.observe(host);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -561,6 +587,8 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     return () => {
       clearTimeout(resizeTimer);
       clearTimeout(echoTimer);
+      unsubConn();
+      detach();
       iosKeyboard?.dispose();
       resetKeyboard.current = undefined;
       input?.removeEventListener("beforeinput", beforeInput);
@@ -607,6 +635,10 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
         className="min-h-0 flex-1 overflow-hidden"
         onPointerDown={(e) => {
           tapRef.current = { x: e.clientX, y: e.clientY, at: e.timeStamp };
+          const term = termRef.current;
+          if (term && term.cols >= 2 && term.rows >= 1) {
+            useTerminalStore.getState().resizeTerminal(terminalId, term.cols, term.rows).catch(() => {});
+          }
         }}
         onPointerUp={(e) => {
           // xterm takes over touch events for scrolling, so no click ever fires

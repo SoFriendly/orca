@@ -78,6 +78,7 @@ interface ConnectionStore {
   invoke: <T>(command: string, params?: Record<string, unknown>) => Promise<T>;
   sendTerminalInput: (terminalId: string, data: string) => void;
   attachTerminal: (terminalId: string, replay?: boolean) => void;
+  detachTerminal: (terminalId: string) => void;
 }
 
 // Reconnection belongs to the store: a bare socket is useless until
@@ -439,6 +440,10 @@ export const useConnectionStore = create<ConnectionStore>()(
 
       attachTerminal: (terminalId, replay = true) => {
         remote.send({ type: "attach_terminal", terminalId, replay }).catch(() => {});
+      },
+
+      detachTerminal: (terminalId) => {
+        remote.send({ type: "detach_terminal", terminalId }).catch(() => {});
       },
 
     }),

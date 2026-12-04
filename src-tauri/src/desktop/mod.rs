@@ -242,6 +242,8 @@ pub struct TerminalState {
     pub started: std::time::Instant,
     pub output_buffer: Arc<Mutex<Vec<u8>>>,  // Buffer for recent output (for mobile attach)
     pub child_pid: Option<u32>,  // PID of the child shell process for explicit cleanup
+    pub current_size: (u16, u16),  // Actual PTY (cols, rows)
+    pub desktop_size: Option<(u16, u16)>,  // Last (cols, rows) owned by desktop
 }
 
 const MAX_OUTPUT_BUFFER_SIZE: usize = 100 * 1024; // 100KB buffer
@@ -812,6 +814,7 @@ fn spawn_terminal(
         }
     };
 
+    let spawned_by_phone = from_mobile.unwrap_or(false);
     let terminal_state = TerminalState {
         master: master_pty,
         writer,
@@ -821,11 +824,13 @@ fn spawn_terminal(
             cwd,
             terminal_type,
             project_id,
-            spawned_by_phone: from_mobile.unwrap_or(false),
+            spawned_by_phone,
         },
         started: std::time::Instant::now(),
         output_buffer,
         child_pid,
+        current_size: (initial_cols, initial_rows),
+        desktop_size: if spawned_by_phone { None } else { Some((initial_cols, initial_rows)) },
     };
 
     state.terminals.lock().insert(id.clone(), terminal_state);
@@ -880,21 +885,66 @@ fn resize_terminal(
     id: String,
     cols: u16,
     rows: u16,
+    from_mobile: Option<bool>,
+    app: tauri::AppHandle,
     state: tauri::State<Arc<AppState>>,
 ) -> Result<(), String> {
-    let terminals = state.terminals.lock();
-    if let Some(terminal) = terminals.get(&id) {
-        terminal
-            .master
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| e.to_string())?;
+    let mobile = from_mobile.unwrap_or(false);
+    let mut resized_remotely = false;
+    {
+        let mut terminals = state.terminals.lock();
+        if let Some(terminal) = terminals.get_mut(&id) {
+            if !mobile {
+                terminal.desktop_size = Some((cols, rows));
+            }
+            if terminal.current_size != (cols, rows) {
+                terminal
+                    .master
+                    .resize(PtySize {
+                        rows,
+                        cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .map_err(|e| e.to_string())?;
+                terminal.current_size = (cols, rows);
+                if mobile {
+                    resized_remotely = true;
+                }
+            }
+        }
+    }
+    if resized_remotely {
+        let _ = app.emit(
+            "terminal-remote-resized",
+            serde_json::json!({ "id": id, "cols": cols, "rows": rows }),
+        );
     }
     Ok(())
+}
+
+/// Restore a terminal's PTY back to the desktop's dimensions once no phone is
+/// watching it anymore.
+fn restore_desktop_terminal_size(state: &AppState, id: &str) {
+    let mut terminals = state.terminals.lock();
+    if let Some(terminal) = terminals.get_mut(id) {
+        if let Some((cols, rows)) = terminal.desktop_size {
+            if terminal.current_size != (cols, rows) {
+                if terminal
+                    .master
+                    .resize(PtySize {
+                        rows,
+                        cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .is_ok()
+                {
+                    terminal.current_size = (cols, rows);
+                }
+            }
+        }
+    }
 }
 
 /// Kill a terminal's child process by PID and drop its state

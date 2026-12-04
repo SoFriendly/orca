@@ -383,7 +383,17 @@ async fn serve_client(inner: Arc<Inner>, state: Arc<AppState>, stream: TcpStream
         }
     }
 
-    inner.clients.lock().remove(&client_id);
+    let orphaned: Vec<String> = {
+        let mut clients = inner.clients.lock();
+        let watched = clients.remove(&client_id).map(|c| c.terminals).unwrap_or_default();
+        watched
+            .into_iter()
+            .filter(|tid| !clients.values().any(|c| c.terminals.contains(tid)))
+            .collect()
+    };
+    for tid in orphaned {
+        super::restore_desktop_terminal_size(&state, &tid);
+    }
     inner.pending.lock().retain(|_, c| *c != client_id);
     emit_state(&inner);
     log::info!("[Portal] Client {} disconnected", client_id);
@@ -557,8 +567,15 @@ fn handle_message(inner: &Arc<Inner>, state: &Arc<AppState>, client_id: u64, mes
 
         "detach_terminal" => {
             let terminal_id = str_field("terminalId");
-            if let Some(client) = inner.clients.lock().get_mut(&client_id) {
-                client.terminals.remove(&terminal_id);
+            let still_watched = {
+                let mut clients = inner.clients.lock();
+                if let Some(client) = clients.get_mut(&client_id) {
+                    client.terminals.remove(&terminal_id);
+                }
+                clients.values().any(|c| c.terminals.contains(&terminal_id))
+            };
+            if !still_watched {
+                super::restore_desktop_terminal_size(state, &terminal_id);
             }
         }
 
