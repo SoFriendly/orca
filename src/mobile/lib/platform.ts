@@ -61,13 +61,40 @@ export function relativeTime(timestamp: number | string | undefined): string {
  * the click), so the tap is acted on right there. A touch that scrolled is not
  * cancelable and is ignored. Mouse and keyboard users get an ordinary click.
  */
+const activeTouches = new Map<number, { x: number; y: number; moved: boolean }>();
+
 export function keyTap(action: () => void) {
   return {
     onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
-    onTouchEnd: (e: { cancelable: boolean; preventDefault: () => void }) => {
-      if (!e.cancelable) return;
+    onTouchStart: (e: { changedTouches: { length: number; [index: number]: { identifier: number; clientX: number; clientY: number } } }) => {
+      const t = e.changedTouches[0];
+      if (t) activeTouches.set(t.identifier, { x: t.clientX, y: t.clientY, moved: false });
+    },
+    onTouchMove: (e: { changedTouches: { length: number; [index: number]: { identifier: number; clientX: number; clientY: number } } }) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const entry = activeTouches.get(t.identifier);
+        if (entry && !entry.moved && Math.hypot(t.clientX - entry.x, t.clientY - entry.y) > 8) {
+          entry.moved = true;
+        }
+      }
+    },
+    onTouchEnd: (e: {
+      cancelable: boolean;
+      preventDefault: () => void;
+      changedTouches: { length: number; [index: number]: { identifier: number } };
+    }) => {
+      const t = e.changedTouches[0];
+      const entry = t ? activeTouches.get(t.identifier) : undefined;
+      if (t) activeTouches.delete(t.identifier);
+      if (entry?.moved || !e.cancelable) return;
       e.preventDefault();
       action();
+    },
+    onTouchCancel: (e: { changedTouches: { length: number; [index: number]: { identifier: number } } }) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        activeTouches.delete(e.changedTouches[i].identifier);
+      }
     },
     onClick: action,
   };

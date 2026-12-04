@@ -123,7 +123,12 @@ const REPEAT_EVERY = 70;
 
 function BackspaceKey({ erase }: { erase: () => void }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const stop = () => clearTimeout(timer.current);
+  const press = useRef<{ x: number; y: number; pointerId: number; repeated: boolean; moved: boolean } | null>(null);
+  const lastMoved = useRef(false);
+  const stop = () => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  };
   useEffect(() => {
     window.addEventListener("blur", stop);
     document.addEventListener("visibilitychange", stop);
@@ -137,28 +142,93 @@ function BackspaceKey({ erase }: { erase: () => void }) {
     <button
       type="button"
       aria-label="Backspace (hold to repeat)"
-      className="m-capsule-key touch-none"
+      className="m-capsule-key touch-pan-x"
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return;
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
         stop();
-        erase();
+        lastMoved.current = false;
+        const state = { x: e.clientX, y: e.clientY, pointerId: e.pointerId, repeated: false, moved: false };
+        press.current = state;
         const repeat = () => {
+          if (press.current !== state || state.moved) return;
+          state.repeated = true;
+          haptics.selection();
           erase();
           timer.current = setTimeout(repeat, REPEAT_EVERY);
         };
         timer.current = setTimeout(repeat, REPEAT_DELAY);
       }}
-      onPointerUp={stop}
-      onPointerCancel={stop}
-      onLostPointerCapture={stop}
+      onPointerMove={(e) => {
+        const state = press.current;
+        if (!state || state.pointerId !== e.pointerId || state.moved) return;
+        if (Math.hypot(e.clientX - state.x, e.clientY - state.y) > 8) {
+          state.moved = true;
+          lastMoved.current = true;
+          stop();
+        }
+      }}
+      onPointerUp={(e) => {
+        const state = press.current;
+        press.current = null;
+        stop();
+        if (!state || state.pointerId !== e.pointerId || state.moved || state.repeated) return;
+        haptics.selection();
+        erase();
+      }}
+      onPointerCancel={() => {
+        lastMoved.current = true;
+        press.current = null;
+        stop();
+      }}
       onMouseDown={(e) => e.preventDefault()}
-      onTouchEnd={(e) => e.cancelable && e.preventDefault()}
+      onTouchEnd={(e) => {
+        if (!lastMoved.current && e.cancelable) e.preventDefault();
+      }}
       onClick={(e) => { if (e.detail === 0) erase(); }}
     >
       <Delete className="size-[18px]" strokeWidth={1.9} />
     </button>
+  );
+}
+
+/** Horizontally scrollable shortcuts strip with edge fade only where overflow exists. */
+function ScrollableKeyStrip({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [fade, setFade] = useState<"none" | "left" | "right" | "both">("none");
+
+  const updateFade = () => {
+    const el = ref.current;
+    if (!el) return;
+    const hasLeft = el.scrollLeft > 4;
+    const hasRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    const next = hasLeft && hasRight ? "both" : hasLeft ? "left" : hasRight ? "right" : "none";
+    setFade((prev) => (prev === next ? prev : next));
+  };
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    updateFade();
+    const raf = requestAnimationFrame(updateFade);
+    const ro = new ResizeObserver(updateFade);
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
+
+  return (
+    <div className="m-capsule m-capsule-strip min-w-0 flex-1">
+      <div
+        ref={ref}
+        data-fade={fade}
+        onScroll={updateFade}
+        className="m-capsule-scroll scrollbar-none"
+      >
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -552,8 +622,8 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
         // Three glass capsules: the sticky modifiers, the keys a phone keyboard
         // buries (this one scrolls sideways and fades out at its ends), and
         // the arrow stick with hide-keyboard.
-        <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
-          <div className="m-capsule shrink-0">
+        <div className="m-capsule-bar flex shrink-0 items-center gap-2 px-2 py-1.5">
+          <div className="m-capsule m-capsule-right shrink-0">
             <button
               {...keyTap(() => {
                 haptics.selection();
@@ -585,8 +655,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
               shift
             </button>
           </div>
-          <div className="m-capsule min-w-0 flex-1 overflow-hidden">
-            <div className="m-capsule-scroll scrollbar-none">
+          <ScrollableKeyStrip>
             <BackspaceKey erase={() => erase()} />
             <button
               {...keyTap(() => erase(true))}
@@ -606,9 +675,8 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
                 {key.label}
               </button>
             ))}
-            </div>
-          </div>
-          <div className="m-capsule shrink-0">
+          </ScrollableKeyStrip>
+          <div className="m-capsule m-capsule-right shrink-0">
             <ArrowStick onArrow={transmit} />
             <button
               {...keyTap(() => {
