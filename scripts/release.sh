@@ -83,7 +83,16 @@ git push origin "v$NEW_VERSION"
 # Upload macOS builds to Cloudflare R2
 echo ""
 echo "=== Uploading to Cloudflare R2 ==="
-./scripts/upload-to-cloudflare.sh
+LIVE_VERSION=""
+if ./scripts/upload-to-cloudflare.sh; then
+  LIVE_VERSION=$(curl -fsS "https://releases.chell.app/latest.json?target=darwin-aarch64" | jq -r .version)
+fi
+if [ "$LIVE_VERSION" != "$NEW_VERSION" ]; then
+  echo ""
+  echo "!!! v$NEW_VERSION is tagged and pushed but NOT live for Mac users (update feed serves: ${LIVE_VERSION:-unknown})."
+  echo "!!! Re-run: ./scripts/upload-to-cloudflare.sh"
+  exit 1
+fi
 
 echo ""
 echo "=== Release complete! ==="
