@@ -14,7 +14,9 @@ interface GitStore {
 
   setShowBranchPicker: (show: boolean) => void;
   toggleBranchPicker: () => void;
-  reset: () => void;
+  reset: (clearCache?: boolean) => void;
+  /** Populate from cached project snapshot so switching projects is instant. */
+  hydrateFromCache: (projectPath: string) => boolean;
   /** `quiet` refreshes in place, without the loading state (file-watcher updates). */
   refresh: (projectPath: string, options?: { quiet?: boolean }) => Promise<void>;
   commit: (projectPath: string, message: string, files?: string[]) => Promise<void>;
@@ -40,6 +42,15 @@ const message = (err: unknown, fallback: string) =>
   err instanceof Error ? err.message : typeof err === "string" ? err : fallback;
 
 const EMPTY = { status: null, diffs: [], branches: [], history: [], stashes: [] };
+type GitSnapshot = {
+  status: GitStatus | null;
+  diffs: FileDiff[];
+  branches: Branch[];
+  history: Commit[];
+  stashes: Stash[];
+};
+const projectCache = new Map<string, GitSnapshot>();
+let refreshSeq = 0;
 
 export const useGitStore = create<GitStore>((set, get) => {
   // Run a desktop git command, then reload. `busy` shows the loading state;
@@ -81,9 +92,23 @@ export const useGitStore = create<GitStore>((set, get) => {
 
     setShowBranchPicker: (show) => set({ showBranchPicker: show }),
     toggleBranchPicker: () => set((state) => ({ showBranchPicker: !state.showBranchPicker })),
-    reset: () => set({ ...EMPTY, loading: false, error: null, showBranchPicker: false }),
+    reset: (clearCache = false) => {
+      refreshSeq++;
+      if (clearCache) projectCache.clear();
+      set({ ...EMPTY, loading: false, error: null, showBranchPicker: false });
+    },
+    hydrateFromCache: (projectPath) => {
+      const cached = projectCache.get(projectPath);
+      if (!cached) {
+        set({ ...EMPTY, loading: true, error: null, showBranchPicker: false });
+        return false;
+      }
+      set({ ...cached, loading: false, error: null, showBranchPicker: false });
+      return true;
+    },
 
     refresh: async (projectPath, { quiet = false } = {}) => {
+      const seq = ++refreshSeq;
       if (!quiet) set({ loading: true, error: null });
       try {
         const [status, diffs, branches, history, stashes] = await Promise.all([
@@ -93,8 +118,12 @@ export const useGitStore = create<GitStore>((set, get) => {
           invoke<Commit[]>("get_history", { repoPath: projectPath, limit: 50 }),
           invoke<Stash[]>("stash_list", { repoPath: projectPath }),
         ]);
-        set({ status, diffs, branches, history, stashes, loading: false, error: null });
+        const snapshot = { status, diffs, branches, history, stashes };
+        projectCache.set(projectPath, snapshot);
+        if (seq !== refreshSeq) return;
+        set({ ...snapshot, loading: false, error: null });
       } catch (err) {
+        if (seq !== refreshSeq) return;
         set({ loading: false, error: message(err, "Failed to refresh git status") });
       }
     },

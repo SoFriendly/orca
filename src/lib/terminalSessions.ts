@@ -28,7 +28,7 @@ export function belongsToProject(session: TerminalSession, project: ProjectLocat
     .filter((root) => cwd === root || cwd.startsWith(root + "/"))
     .map((root) => root.length));
   const length = matchLength(project);
-  return length >= 0 && !projects.some((p) => p.id !== project.id && matchLength(p) >= length);
+  return length >= 0 && !projects.some((p) => p.id !== project.id && matchLength(p) > length);
 }
 
 // Readline-style editors: move to the end, then erase back to the beginning.

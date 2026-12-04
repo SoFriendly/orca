@@ -15,10 +15,20 @@ import {
   removeComponent,
   removeTabBar,
   selectTab,
+  setBadge,
   showTabBar,
   updateComponent,
 } from "./systemComponents";
+import { hslToHex } from "@/lib/colorUtils";
 import { isIOS } from "../lib/platform";
+
+export function primaryHex(): string {
+  try {
+    return hslToHex(getComputedStyle(document.documentElement).getPropertyValue("--primary").trim());
+  } catch {
+    return "#7c5cdb";
+  }
+}
 
 export interface NativeTab {
   id: string;
@@ -164,6 +174,10 @@ export function mountTabBar(
 
 export const selectNativeTab = (id: string) => {
   if (nativeChrome) selectTab(id).catch(() => {});
+};
+
+export const setNativeTabBadge = (id: string, value?: string) => {
+  if (nativeChrome && ready) setBadge(id, value).catch(() => {});
 };
 
 /**

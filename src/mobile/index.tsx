@@ -11,7 +11,7 @@ import { useThemeStore } from "./stores/themeStore";
 import { useUiStore } from "./stores/uiStore";
 import { TabBar } from "./components/chrome";
 import { DialogHost, NativeBarButtons } from "./components/ui";
-import { useBarActions } from "./components/common";
+import { BranchPicker, ProjectSwitcher, useBarActions } from "./components/common";
 import ProjectsScreen from "./screens/ProjectsScreen";
 import ConnectSheet from "./screens/ConnectSheet";
 import SettingsSheet from "./screens/SettingsSheet";
@@ -51,16 +51,26 @@ function MobileApp() {
   const projectPath = useConnectionStore((s) => s.activeProject?.path);
   const barActions = useBarActions();
 
-  // Terminals and git state belong to one desktop; drop them when it changes or goes.
+  // Terminals belong to one desktop; drop them when it changes or disconnects.
   useEffect(() => {
     if (status === "connected") return;
     useTerminalStore.getState().reset();
   }, [status, activePortalId]);
 
-  // Load git for the open project, whichever tab is showing (the branch is in every bar).
+  // Clear cached git snapshots when switching desktops.
   useEffect(() => {
-    useGitStore.getState().reset();
-    if (status === "connected" && projectPath) useGitStore.getState().refresh(projectPath);
+    useGitStore.getState().reset(true);
+  }, [activePortalId]);
+
+  // Load git for the open project, whichever tab is showing (the branch is in every bar).
+  // Hydrate from per-project cache first so switching between open projects is instant.
+  useEffect(() => {
+    if (status !== "connected" || !projectPath) {
+      if (!projectPath) useGitStore.getState().reset();
+      return;
+    }
+    const hadCache = useGitStore.getState().hydrateFromCache(projectPath);
+    useGitStore.getState().refresh(projectPath, { quiet: hadCache });
   }, [status, projectPath]);
 
   // Keep the desktop's project and terminal lists fresh while the app is open.
@@ -84,6 +94,8 @@ function MobileApp() {
       </div>
       <TabBar />
       <NativeBarButtons {...barActions} />
+      <ProjectSwitcher />
+      <BranchPicker />
       <ConnectSheet open={sheet === "connect"} onClose={closeSheet} />
       <SettingsSheet open={sheet === "settings"} onClose={closeSheet} />
       <DialogHost />
@@ -114,6 +126,12 @@ export async function startMobileApp(rootElement: HTMLElement) {
   document
     .querySelector('meta[name="viewport"]')
     ?.setAttribute("content", "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover");
+
+  // Restore last tab only if there's a paired desktop and restored project; otherwise start on Projects.
+  const { activePortalId, activeProject } = useConnectionStore.getState();
+  if (!activePortalId || !activeProject) {
+    useUiStore.setState({ tab: "projects" });
+  }
 
   trackViewport();
   await initializeChrome();

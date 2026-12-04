@@ -1,7 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, Download, FolderGit2, Loader2, Plus, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowRight,
+  Download,
+  FolderGit2,
+  Loader2,
+  Monitor,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  SquareTerminal,
+  X,
+} from "lucide-react";
+import { belongsToProject } from "@/lib/terminalSessions";
+import { cn } from "@/lib/utils";
 import { useConnectionStore, type DesktopProject } from "../stores/connectionStore";
-import { showAlert, useUiStore } from "../stores/uiStore";
+import { resolveProjectTab, showAlert, useUiStore } from "../stores/uiStore";
 import { haptics, isIOS, relativeTime } from "../lib/platform";
 import { remote } from "../lib/remote";
 import { RefreshScroll } from "../components/RefreshScroll";
@@ -24,17 +38,37 @@ function QuickAction({
   return (
     <button
       onClick={onPress}
-      className="m-pressable flex w-full items-center gap-4 rounded-xl border border-border bg-card p-4 text-left"
+      className="m-pressable flex w-full items-center gap-3.5 rounded-2xl border border-border/80 bg-card p-4 text-left shadow-sm"
     >
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
         <Icon className="size-5" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-foreground">{title}</div>
+        <div className="text-sm font-semibold text-foreground">{title}</div>
         <div className="text-xs text-muted-foreground">{subtitle}</div>
       </div>
       <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
     </button>
+  );
+}
+
+function SessionPills({ assistants, shells }: { assistants: number; shells: number }) {
+  if (!assistants && !shells) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {assistants > 0 && (
+        <span className="inline-flex items-center gap-0.5 rounded-full bg-ai-soft px-1.5 py-0.5 text-[10px] font-semibold text-ai">
+          <Sparkles className="size-2.5" />
+          {assistants}
+        </span>
+      )}
+      {shells > 0 && (
+        <span className="inline-flex items-center gap-0.5 rounded-full bg-success-soft px-1.5 py-0.5 text-[10px] font-semibold text-success">
+          <SquareTerminal className="size-2.5" />
+          {shells}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -46,12 +80,15 @@ export default function ProjectsScreen() {
   const hasPortal = useConnectionStore((s) => !!s.activePortalId);
   const needsPairing = useConnectionStore((s) => s.needsPairing);
   const projects = useConnectionStore((s) => s.availableProjects);
+  const openProjects = useConnectionStore((s) => s.openProjects);
   const activeProject = useConnectionStore((s) => s.activeProject);
+  const remoteTerminals = useConnectionStore((s) => s.remoteTerminals);
   const loaded = useConnectionStore((s) => s.hasReceivedInitialStatus);
-  const { selectProject, selectProjectByPath, requestStatus, invoke } = useConnectionStore.getState();
+  const { openProject, closeProject, selectProjectByPath, requestStatus, invoke } = useConnectionStore.getState();
   const openSheet = useUiStore((s) => s.openSheet);
   const setTab = useUiStore((s) => s.setTab);
 
+  const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [showClone, setShowClone] = useState(false);
   const [cloneUrl, setCloneUrl] = useState("");
@@ -63,9 +100,39 @@ export default function ProjectsScreen() {
   const [creating, setCreating] = useState(false);
 
   const connected = status === "connected";
-  const sorted = [...projects].sort(
-    (a, b) => new Date(b.lastOpened || 0).getTime() - new Date(a.lastOpened || 0).getTime()
+  const sorted = useMemo(
+    () =>
+      [...projects].sort(
+        (a, b) => new Date(b.lastOpened || 0).getTime() - new Date(a.lastOpened || 0).getTime()
+      ),
+    [projects]
   );
+
+  const sessionCounts = useMemo(() => {
+    const map = new Map<string, { assistants: number; shells: number }>();
+    if (!remoteTerminals.length) return map;
+    for (const project of projects) {
+      let assistants = 0;
+      let shells = 0;
+      for (const term of remoteTerminals) {
+        if (!belongsToProject(term, project, projects)) continue;
+        if (term.type === "assistant") assistants++;
+        else shells++;
+      }
+      if (assistants || shells) map.set(project.id, { assistants, shells });
+    }
+    return map;
+  }, [projects, remoteTerminals]);
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    if (!normalizedQuery) return sorted;
+    return sorted.filter(
+      (p) =>
+        p.name.toLowerCase().includes(normalizedQuery) ||
+        p.path.toLowerCase().includes(normalizedQuery)
+    );
+  }, [sorted, normalizedQuery]);
 
   useEffect(() => {
     if (connected) requestStatus();
@@ -92,9 +159,17 @@ export default function ProjectsScreen() {
   }, [connected, requestStatus]);
 
   const open = (project: DesktopProject) => {
-    selectProject(project.id);
+    const conn = useConnectionStore.getState();
+    openProject(project);
     haptics.impact("light");
-    setTab("git");
+    const nextTab = resolveProjectTab(project, conn.remoteTerminals, conn.availableProjects);
+    setTab(nextTab, project.id);
+  };
+
+  const closeOpenProject = (projectId: string) => {
+    closeProject(projectId);
+    useUiStore.getState().forgetProjectTab(projectId);
+    haptics.impact("light");
   };
 
   // Open a repo that was just cloned or created. The desktop registers it as a
@@ -102,7 +177,11 @@ export default function ProjectsScreen() {
   const openNewRepo = async (repoPath: string) => {
     try {
       const project = await selectProjectByPath(repoPath);
-      if (project) return setTab("git");
+      if (project) {
+        const conn = useConnectionStore.getState();
+        const nextTab = resolveProjectTab(project, conn.remoteTerminals, conn.availableProjects);
+        return setTab(nextTab, project.id);
+      }
       showAlert(
         "Repository ready",
         "The repository was created but couldn't be opened automatically. Select it from Recent Projects."
@@ -114,6 +193,7 @@ export default function ProjectsScreen() {
   };
 
   const clone = async () => {
+    if (!cloneUrl.trim() || !clonePath.trim() || cloning) return;
     setCloning(true);
     try {
       const result = await invoke<string>("clone_repo", { url: cloneUrl.trim(), path: clonePath.trim() });
@@ -131,6 +211,7 @@ export default function ProjectsScreen() {
   };
 
   const create = async () => {
+    if (!createName.trim() || !createPath.trim() || creating) return;
     const fullPath = `${createPath.trim().replace(/\/+$/, "")}/${createName.trim()}`;
     setCreating(true);
     try {
@@ -149,27 +230,90 @@ export default function ProjectsScreen() {
     }
   };
 
+  const showCompactHeader = connected && sorted.length > 0;
+
   return (
     <>
-      <TopBar {...actions} title="Orca" />
+      <TopBar {...actions} title="Projects" />
       <RefreshScroll onRefresh={refresh}>
-        <div className="m-content px-6">
-          <div className="flex flex-col items-center py-8">
-            <img src="/orca-icon.png" alt="" className="mb-4 size-16 rounded-2xl" />
-            <h1 className="text-xl font-semibold text-foreground">Welcome to Orca</h1>
-            <p className="mt-2 text-sm text-muted-foreground">Think in changes, not commands.</p>
-          </div>
+        <div className="m-content px-5">
+          {showCompactHeader ? (
+            <div className="pb-4 pt-3">
+              <div className="flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <h1 className="text-[28px] font-bold tracking-tight text-foreground">Projects</h1>
+                  {desktopName && (
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Monitor className="size-3.5 shrink-0 text-success" />
+                      <span className="truncate">{desktopName}</span>
+                    </div>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowClone(true)}
+                    className="m-pressable inline-flex h-9 items-center gap-1.5 rounded-full bg-card px-3.5 text-[13px] font-medium text-foreground shadow-sm ring-1 ring-border/80"
+                  >
+                    <Download className="size-3.5 text-primary" />
+                    Clone
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreate(true)}
+                    className="m-pressable inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-3.5 text-[13px] font-medium text-primary-foreground shadow-sm"
+                  >
+                    <Plus className="size-4" />
+                    New
+                  </button>
+                </div>
+              </div>
+
+              {sorted.length > 5 && (
+                <div className="relative mt-3.5">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search projects"
+                    aria-label="Search projects"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    className="h-10 w-full rounded-xl bg-card pl-10 pr-9 text-foreground shadow-sm ring-1 ring-border/70 outline-none placeholder:text-muted-foreground focus:ring-primary"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setQuery("")}
+                      className="m-pressable absolute right-1 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center py-8">
+              <img src="/orca-icon.png" alt="" className="mb-4 size-16 rounded-2xl shadow-md" />
+              <h1 className="text-xl font-semibold text-foreground">Welcome to Orca</h1>
+              <p className="mt-1.5 text-sm text-muted-foreground">Think in changes, not commands.</p>
+            </div>
+          )}
 
           {!connected && (
             <div className="flex flex-col items-center py-8 text-center">
               {status === "connecting" || status === "pairing" ? (
                 <>
-                  <Loader2 className="mb-3 size-6 animate-spin text-muted-foreground" />
+                  <Loader2 className="mb-3 size-6 animate-spin text-primary" />
                   <p className="text-muted-foreground">Connecting to {desktopName || "your desktop"}...</p>
                 </>
               ) : (
                 <>
-                  <p className="mb-4 text-muted-foreground">
+                  <p className="mb-4 max-w-sm text-muted-foreground">
                     {needsPairing
                       ? `${desktopName || "Your desktop"} no longer recognises this phone. Pair with it again to carry on.`
                       : hasPortal
@@ -194,7 +338,7 @@ export default function ProjectsScreen() {
             </div>
           )}
 
-          {connected && (
+          {connected && !showCompactHeader && (
             <div className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <QuickAction
                 icon={Download}
@@ -211,36 +355,114 @@ export default function ProjectsScreen() {
             </div>
           )}
 
+          {connected && openProjects.length > 0 && !normalizedQuery && (
+            <section className="mb-5">
+              <SectionLabel className="mb-2">Open Projects ({openProjects.length})</SectionLabel>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {openProjects.map((project) => {
+                  const isCurrent = project.id === activeProject?.id;
+                  const counts = sessionCounts.get(project.id);
+                  return (
+                    <div
+                      key={project.id}
+                      className={cn(
+                        "flex min-w-0 items-center rounded-2xl bg-card shadow-sm ring-1 transition-colors",
+                        isCurrent ? "ring-primary/70 bg-primary/[0.06]" : "ring-border/70"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => open(project)}
+                        className="m-pressable flex min-w-0 flex-1 items-center gap-3 py-3 pl-3.5 pr-1 text-left"
+                      >
+                        <div
+                          className={cn(
+                            "flex size-9 shrink-0 items-center justify-center rounded-xl",
+                            isCurrent ? "bg-primary text-primary-foreground" : "bg-primary/12 text-primary"
+                          )}
+                        >
+                          <FolderGit2 className="size-[18px]" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold text-foreground">{project.name}</span>
+                            {counts && <SessionPills assistants={counts.assistants} shells={counts.shells} />}
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-muted-foreground">{project.path}</div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Close ${project.name}`}
+                        onClick={() => closeOpenProject(project.id)}
+                        className="m-pressable flex size-10 shrink-0 items-center justify-center text-muted-foreground"
+                      >
+                        <X className="size-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {connected && sorted.length > 0 && (
-            <div>
+            <section>
               <div className="mb-2 flex items-center justify-between">
-                <SectionLabel>Recent Projects</SectionLabel>
+                <SectionLabel>
+                  {normalizedQuery ? `Matches (${filtered.length})` : "Recent Projects"}
+                </SectionLabel>
                 {/* Pulling down refreshes where the system rubber-bands; elsewhere, this. */}
                 {!isIOS && (
-                  <button onClick={refresh} aria-label="Refresh projects" className="m-pressable -mr-2 flex size-9 items-center justify-center text-muted-foreground">
+                  <button
+                    onClick={refresh}
+                    aria-label="Refresh projects"
+                    className="m-pressable -mr-2 flex size-9 items-center justify-center text-muted-foreground"
+                  >
                     <RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} />
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                {sorted.map((project) => (
-                  <button
-                    key={project.id}
-                    onClick={() => open(project)}
-                    className={`m-pressable flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-3 text-left ${
-                      project.id === activeProject?.id ? "bg-primary/10" : ""
-                    }`}
-                  >
-                    <FolderGit2 className="size-4 shrink-0 text-primary" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-foreground">{project.name}</div>
-                      <div className="truncate font-mono text-[11px] text-muted-foreground">{project.path}</div>
-                    </div>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">{relativeTime(project.lastOpened)}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+              {filtered.length === 0 ? (
+                <p className="rounded-2xl bg-card px-4 py-8 text-center text-sm text-muted-foreground ring-1 ring-border/70">
+                  No projects match "{query.trim()}".
+                </p>
+              ) : (
+                <div className="overflow-hidden rounded-2xl bg-card shadow-sm ring-1 ring-border/70">
+                  <div className="grid grid-cols-1 divide-y divide-border/70 sm:grid-cols-2 sm:divide-y-0">
+                    {filtered.map((project, index) => {
+                      const isCurrent = project.id === activeProject?.id;
+                      const counts = sessionCounts.get(project.id);
+                      return (
+                        <button
+                          key={project.id}
+                          onClick={() => open(project)}
+                          className={cn(
+                            "m-pressable flex w-full min-w-0 items-center gap-3 px-3.5 py-3 text-left sm:border-b sm:border-border/60",
+                            index % 2 === 0 && "sm:border-r",
+                            isCurrent && "bg-primary/[0.08]"
+                          )}
+                        >
+                          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                            <FolderGit2 className="size-4" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-sm font-medium text-foreground">{project.name}</span>
+                              {counts && <SessionPills assistants={counts.assistants} shells={counts.shells} />}
+                            </div>
+                            <div className="truncate font-mono text-[11px] text-muted-foreground">{project.path}</div>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-muted-foreground">
+                            {relativeTime(project.lastOpened)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </section>
           )}
 
           {connected && loaded && sorted.length === 0 && (
@@ -257,41 +479,53 @@ export default function ProjectsScreen() {
       </RefreshScroll>
 
       <Sheet open={showClone} onClose={() => setShowClone(false)} title="Clone Repository" dismissable={!cloning} icon={<Download className="size-5 text-primary" />}>
-        <div className="space-y-4 pt-2">
+        <form
+          className="space-y-4 pt-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            clone();
+          }}
+        >
           <Field label="Repository URL">
             <TextInput placeholder="https://github.com/user/repo.git" value={cloneUrl} onChange={(e) => setCloneUrl(e.target.value)} inputMode="url" />
           </Field>
           <Field label="Destination Path" hint="Path on your desktop where the repo will be cloned">
-            <TextInput placeholder="~/Projects/repo-name" value={clonePath} onChange={(e) => setClonePath(e.target.value)} />
+            <TextInput placeholder="~/Projects/repo-name" value={clonePath} onChange={(e) => setClonePath(e.target.value)} enterKeyHint="done" />
           </Field>
           <div className="flex gap-3 pt-2">
-            <MButton variant="outline" className="flex-1" onClick={() => setShowClone(false)} disabled={cloning}>
+            <MButton type="button" variant="outline" className="flex-1" onClick={() => setShowClone(false)} disabled={cloning}>
               Cancel
             </MButton>
-            <MButton className="flex-1" onClick={clone} loading={cloning} disabled={!cloneUrl.trim() || !clonePath.trim()}>
+            <MButton type="submit" className="flex-1" loading={cloning} disabled={!cloneUrl.trim() || !clonePath.trim()}>
               {cloning ? "Cloning..." : "Clone"}
             </MButton>
           </div>
-        </div>
+        </form>
       </Sheet>
 
       <Sheet open={showCreate} onClose={() => setShowCreate(false)} title="Create Repository" dismissable={!creating} icon={<Plus className="size-5 text-primary" />}>
-        <div className="space-y-4 pt-2">
+        <form
+          className="space-y-4 pt-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            create();
+          }}
+        >
           <Field label="Repository Name">
             <TextInput placeholder="my-new-project" value={createName} onChange={(e) => setCreateName(e.target.value)} />
           </Field>
           <Field label="Parent Directory" hint="Directory on your desktop to create the repo in">
-            <TextInput placeholder="~/Projects" value={createPath} onChange={(e) => setCreatePath(e.target.value)} />
+            <TextInput placeholder="~/Projects" value={createPath} onChange={(e) => setCreatePath(e.target.value)} enterKeyHint="done" />
           </Field>
           <div className="flex gap-3 pt-2">
-            <MButton variant="outline" className="flex-1" onClick={() => setShowCreate(false)} disabled={creating}>
+            <MButton type="button" variant="outline" className="flex-1" onClick={() => setShowCreate(false)} disabled={creating}>
               Cancel
             </MButton>
-            <MButton className="flex-1" onClick={create} loading={creating} disabled={!createName.trim() || !createPath.trim()}>
+            <MButton type="submit" className="flex-1" loading={creating} disabled={!createName.trim() || !createPath.trim()}>
               {creating ? "Creating..." : "Create"}
             </MButton>
           </div>
-        </div>
+        </form>
       </Sheet>
     </>
   );

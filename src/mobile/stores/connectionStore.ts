@@ -55,6 +55,10 @@ interface ConnectionStore {
   activePortalId: string | null;
   availableProjects: DesktopProject[];
   activeProject: DesktopProject | null;
+  /** Projects opened in this session (persisted per desktop) for fast multi-project switching. */
+  openProjects: DesktopProject[];
+  activeProjectByPortal: Record<string, DesktopProject>;
+  openProjectsByPortal: Record<string, DesktopProject[]>;
   remoteTerminals: TerminalSession[];
   hasReceivedInitialStatus: boolean;
 
@@ -66,6 +70,8 @@ interface ConnectionStore {
   selectPortal: (portalId: string) => Promise<void>;
   setActiveProject: (project: DesktopProject | null) => void;
   selectProject: (projectId: string) => void;
+  openProject: (project: DesktopProject) => void;
+  closeProject: (projectId: string) => void;
   selectProjectByPath: (path: string) => Promise<DesktopProject | null>;
   requestStatus: () => void;
   ensureConnected: () => void;
@@ -148,6 +154,9 @@ export const useConnectionStore = create<ConnectionStore>()(
       activePortalId: null,
       availableProjects: [],
       activeProject: null,
+      openProjects: [],
+      activeProjectByPortal: {},
+      openProjectsByPortal: {},
       remoteTerminals: [],
       hasReceivedInitialStatus: false,
 
@@ -210,6 +219,7 @@ export const useConnectionStore = create<ConnectionStore>()(
         autoReconnect = false;
         cancelReconnect();
         reconnectAttempt = 0;
+        watchedProjectKey = "";
         remote.disconnect();
         set((state) => ({
           status: "disconnected",
@@ -252,20 +262,26 @@ export const useConnectionStore = create<ConnectionStore>()(
           };
           autoReconnect = true;
           reconnectAttempt = 0;
-          set((state) => ({
-            status: "connected",
-            error: null,
-            desktopDeviceName: name,
-            activePortalId: id,
-            activeProject: null,
-            hasReceivedInitialStatus: false,
-            linkedPortals: [
-              ...state.linkedPortals
-                .filter((p) => p.id !== id)
-                .map((p) => ({ ...p, isOnline: false })),
-              portal,
-            ],
-          }));
+          watchedProjectKey = "";
+          set((state) => {
+            const savedOpen = state.openProjectsByPortal[id] ?? [];
+            const savedActive = state.activeProjectByPortal[id] ?? savedOpen[0] ?? null;
+            return {
+              status: "connected",
+              error: null,
+              desktopDeviceName: name,
+              activePortalId: id,
+              activeProject: savedActive,
+              openProjects: savedOpen,
+              hasReceivedInitialStatus: false,
+              linkedPortals: [
+                ...state.linkedPortals
+                  .filter((p) => p.id !== id)
+                  .map((p) => ({ ...p, isOnline: false })),
+                portal,
+              ],
+            };
+          });
           get().requestStatus();
         } catch (err) {
           remote.disconnect();
@@ -289,32 +305,98 @@ export const useConnectionStore = create<ConnectionStore>()(
       removePortal: (portalId) => {
         const wasActive = get().activePortalId === portalId;
         if (wasActive) get().disconnect();
-        set((state) => ({
-          linkedPortals: state.linkedPortals.filter((p) => p.id !== portalId),
-          activePortalId: wasActive ? null : state.activePortalId,
-          desktopDeviceName: wasActive ? null : state.desktopDeviceName,
-          error: wasActive ? null : state.error,
-          needsPairing: wasActive ? false : state.needsPairing,
-        }));
+        set((state) => {
+          const { [portalId]: _removedActive, ...activeProjectByPortal } = state.activeProjectByPortal;
+          const { [portalId]: _removedOpen, ...openProjectsByPortal } = state.openProjectsByPortal;
+          return {
+            linkedPortals: state.linkedPortals.filter((p) => p.id !== portalId),
+            activePortalId: wasActive ? null : state.activePortalId,
+            desktopDeviceName: wasActive ? null : state.desktopDeviceName,
+            activeProject: wasActive ? null : state.activeProject,
+            openProjects: wasActive ? [] : state.openProjects,
+            activeProjectByPortal,
+            openProjectsByPortal,
+            error: wasActive ? null : state.error,
+            needsPairing: wasActive ? false : state.needsPairing,
+          };
+        });
       },
 
       selectPortal: async (portalId) => {
         const portal = get().linkedPortals.find((p) => p.id === portalId);
         if (!portal) throw new Error("Desktop not found");
         get().disconnect();
-        set({ activePortalId: portalId, desktopDeviceName: portal.name, needsPairing: false });
+        const savedOpen = get().openProjectsByPortal[portalId] ?? [];
+        const savedActive = get().activeProjectByPortal[portalId] ?? savedOpen[0] ?? null;
+        set({
+          activePortalId: portalId,
+          desktopDeviceName: portal.name,
+          activeProject: savedActive,
+          openProjects: savedOpen,
+          needsPairing: false,
+        });
         await get().connect();
         const { status, error } = get();
         if (status !== "connected") throw new Error(error || "Could not connect");
       },
 
-      setActiveProject: (project) => set({ activeProject: project }),
+      setActiveProject: (project) =>
+        set((state) => {
+          const portalId = state.activePortalId;
+          if (!portalId) return { activeProject: project };
+          if (!project) {
+            const { [portalId]: _drop, ...rest } = state.activeProjectByPortal;
+            return { activeProject: null, activeProjectByPortal: rest };
+          }
+          const openProjects = state.openProjects.some((p) => p.id === project.id)
+            ? state.openProjects.map((p) => (p.id === project.id ? project : p))
+            : [project, ...state.openProjects];
+          return {
+            activeProject: project,
+            openProjects,
+            activeProjectByPortal: { ...state.activeProjectByPortal, [portalId]: project },
+            openProjectsByPortal: { ...state.openProjectsByPortal, [portalId]: openProjects },
+          };
+        }),
+
+      openProject: (project) => {
+        get().setActiveProject(project);
+        // The desktop follows along by opening the same project tab and watching its git repo.
+        remote.send({ type: "select_project", projectId: project.id }).catch(() => {});
+      },
 
       selectProject: (projectId) => {
-        const project = get().availableProjects.find((p) => p.id === projectId);
-        if (project) set({ activeProject: project });
-        // The desktop follows along by opening the same project tab.
-        remote.send({ type: "select_project", projectId }).catch(() => {});
+        const project =
+          get().availableProjects.find((p) => p.id === projectId) ??
+          get().openProjects.find((p) => p.id === projectId);
+        if (project) get().openProject(project);
+        else remote.send({ type: "select_project", projectId }).catch(() => {});
+      },
+
+      closeProject: (projectId) => {
+        set((state) => {
+          const openProjects = state.openProjects.filter((p) => p.id !== projectId);
+          const nextActive =
+            state.activeProject?.id === projectId ? (openProjects[0] ?? null) : state.activeProject;
+          const portalId = state.activePortalId;
+          const nextActiveByPortal = { ...state.activeProjectByPortal };
+          if (portalId) {
+            if (nextActive) nextActiveByPortal[portalId] = nextActive;
+            else delete nextActiveByPortal[portalId];
+          }
+          return {
+            openProjects,
+            activeProject: nextActive,
+            activeProjectByPortal: nextActiveByPortal,
+            openProjectsByPortal: portalId
+              ? { ...state.openProjectsByPortal, [portalId]: openProjects }
+              : state.openProjectsByPortal,
+          };
+        });
+        const next = get().activeProject;
+        if (next) {
+          remote.send({ type: "select_project", projectId: next.id }).catch(() => {});
+        }
       },
 
       selectProjectByPath: async (path) => {
@@ -367,10 +449,28 @@ export const useConnectionStore = create<ConnectionStore>()(
         desktopDeviceName: state.desktopDeviceName,
         linkedPortals: state.linkedPortals.map((p) => ({ ...p, isOnline: false })),
         activePortalId: state.activePortalId,
+        activeProjectByPortal: state.activeProjectByPortal,
+        openProjectsByPortal: state.openProjectsByPortal,
       }),
+      merge: (persisted, current) => {
+        const data = (persisted as Partial<ConnectionStore>) ?? {};
+        const portalId = data.activePortalId ?? current.activePortalId;
+        const openByPortal = data.openProjectsByPortal ?? {};
+        const activeByPortal = data.activeProjectByPortal ?? {};
+        const openProjects = portalId ? (openByPortal[portalId] ?? []) : [];
+        const activeProject = portalId ? (activeByPortal[portalId] ?? openProjects[0] ?? null) : null;
+        return {
+          ...current,
+          ...data,
+          openProjects,
+          activeProject,
+        };
+      },
     }
   )
 );
+
+let watchedProjectKey = "";
 
 function handleMessage(message: RemoteMessage) {
   const { getState: get, setState: set } = useConnectionStore;
@@ -379,18 +479,56 @@ function handleMessage(message: RemoteMessage) {
       const projects = (message.projects as DesktopProject[]) || [];
       const terminals = (message.terminals as TerminalSession[]) || [];
       const activeId = message.activeProjectId as string | undefined;
-      set((state) => ({
-        availableProjects: projects,
-        remoteTerminals: terminals,
-        hasReceivedInitialStatus: true,
-        error: null,
-        activeProject:
-          projects.find((p) => p.id === state.activeProject?.id) ??
-          projects.find((p) => p.id === activeId) ?? null,
-        linkedPortals: state.linkedPortals.map((p) =>
-          p.id === state.activePortalId ? { ...p, isOnline: true, lastSeen: Date.now() } : p
-        ),
-      }));
+      const byId = new Map(projects.map((p) => [p.id, p]));
+      set((state) => {
+        const portalId = state.activePortalId;
+        const savedOpen = (portalId ? state.openProjectsByPortal[portalId] : undefined) ?? state.openProjects;
+        const reconciledOpen: DesktopProject[] = [];
+        const seen = new Set<string>();
+        for (const p of savedOpen) {
+          const fresh = byId.get(p.id);
+          if (fresh && !seen.has(fresh.id)) {
+            seen.add(fresh.id);
+            reconciledOpen.push(fresh);
+          }
+        }
+        const savedActiveId = state.activeProject?.id ?? (portalId ? state.activeProjectByPortal[portalId]?.id : undefined);
+        const resolvedActive =
+          (savedActiveId ? byId.get(savedActiveId) : undefined) ??
+          (activeId ? byId.get(activeId) : undefined) ??
+          reconciledOpen[0] ??
+          null;
+        if (resolvedActive && !seen.has(resolvedActive.id)) {
+          reconciledOpen.unshift(resolvedActive);
+        }
+        const nextActiveByPortal = { ...state.activeProjectByPortal };
+        if (portalId) {
+          if (resolvedActive) nextActiveByPortal[portalId] = resolvedActive;
+          else delete nextActiveByPortal[portalId];
+        }
+        return {
+          availableProjects: projects,
+          remoteTerminals: terminals,
+          hasReceivedInitialStatus: true,
+          error: null,
+          activeProject: resolvedActive,
+          openProjects: reconciledOpen,
+          activeProjectByPortal: nextActiveByPortal,
+          openProjectsByPortal: portalId
+            ? { ...state.openProjectsByPortal, [portalId]: reconciledOpen }
+            : state.openProjectsByPortal,
+          linkedPortals: state.linkedPortals.map((p) =>
+            p.id === state.activePortalId ? { ...p, isOnline: true, lastSeen: Date.now() } : p
+          ),
+        };
+      });
+      // Tell the desktop to watch the restored project so git_files_changed events arrive right away.
+      const current = get();
+      const watchKey = `${current.activePortalId}:${current.activeProject?.id ?? ""}`;
+      if (current.activeProject && watchKey !== watchedProjectKey) {
+        watchedProjectKey = watchKey;
+        remote.send({ type: "select_project", projectId: current.activeProject.id }).catch(() => {});
+      }
       import("./terminalStore").then(({ useTerminalStore }) => {
         useTerminalStore.getState().prune(new Set(terminals.map((t) => t.id)));
       });
@@ -445,6 +583,7 @@ function handleMessage(message: RemoteMessage) {
 export function initConnection() {
   remote.onMessage(handleMessage);
   remote.onClosed(() => {
+    watchedProjectKey = "";
     useConnectionStore.setState((state) => ({
       status: "disconnected",
       linkedPortals: state.linkedPortals.map((p) =>

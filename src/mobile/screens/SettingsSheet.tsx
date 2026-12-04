@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Check, Moon, Sparkles, Sun, SunMoon, Wifi, WifiOff, X } from "lucide-react";
+import { Check, GitBranch, Monitor, MonitorOff, Moon, Sparkles, SquareTerminal, Sun, SunMoon, X } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useThemeStore, type ThemeOption } from "../stores/themeStore";
-import { confirm, showAlert, useUiStore } from "../stores/uiStore";
+import { confirm, showAlert, useUiStore, type DefaultProjectTab } from "../stores/uiStore";
+import { primaryHex } from "../native/chrome";
 import { nativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
 import { haptics } from "../lib/platform";
 import { Sheet } from "../components/ui";
@@ -20,9 +21,22 @@ const THEMES: { id: ThemeOption; name: string; hint?: string; icon: typeof Sun }
 const THEME_SYMBOLS: Partial<Record<ThemeOption, string>> = {
   system: "circle.lefthalf.filled",
   tokyo: "sparkles",
-  dark: "moon",
-  light: "sun.max",
+  dark: "moon.fill",
+  light: "sun.max.fill",
 };
+
+const DEFAULT_TABS: { id: DefaultProjectTab; name: string; hint: string; sfSymbol: string; icon: typeof Sparkles }[] = [
+  {
+    id: "last",
+    name: "Smart (Last Used)",
+    hint: "Resume each project's last tab or jump to a running session",
+    sfSymbol: "wand.and.stars",
+    icon: Sparkles,
+  },
+  { id: "git", name: "Git", hint: "Open to changed files and history", sfSymbol: "arrow.triangle.branch", icon: GitBranch },
+  { id: "assistant", name: "Assistant", hint: "Open to coding assistants", sfSymbol: "sparkles", icon: Sparkles },
+  { id: "terminal", name: "Terminal", hint: "Open to shell terminals", sfSymbol: "apple.terminal.fill", icon: SquareTerminal },
+];
 
 function Section({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
   return (
@@ -61,6 +75,8 @@ function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void 
   const activeId = useConnectionStore((s) => s.activePortalId);
   const theme = useThemeStore((s) => s.theme);
   const syncWithDesktop = useThemeStore((s) => s.syncWithDesktop);
+  const defaultProjectTab = useUiStore((s) => s.defaultProjectTab);
+  const setDefaultProjectTab = useUiStore((s) => s.setDefaultProjectTab);
   const [version, setVersion] = useState("");
   const connected = status === "connected";
 
@@ -68,11 +84,11 @@ function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void 
     getVersion().then(setVersion, () => {});
   }, []);
 
-  // Choosing a theme is its own short sheet: a list with the current one marked.
-  const [pickingTheme, setPickingTheme] = useState(false);
+  const [subSheet, setSubSheet] = useState<"theme" | "defaultTab" | null>(null);
   useEffect(() => {
-    if (!open) setPickingTheme(false);
+    if (!open) setSubSheet(null);
   }, [open]);
+
   const choices = [
     ...THEMES.map((t) => ({ id: t.id, name: t.name, hint: t.hint, symbol: THEME_SYMBOLS[t.id] ?? "paintbrush" })),
     ...(theme === "custom"
@@ -80,26 +96,55 @@ function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void 
       : []),
   ];
   const themeName = choices.find((c) => c.id === theme)?.name ?? "Automatic";
+  const defaultTabName = DEFAULT_TABS.find((t) => t.id === defaultProjectTab)?.name ?? "Smart (Last Used)";
+  const tint = primaryHex();
+
   useNativeSheet(
     "theme",
-    open && pickingTheme,
-    choices.map((c) => ({
-      id: c.id,
-      label: c.name,
-      ...(c.hint ? { detail: c.hint } : {}),
-      sfSymbol: c.id === theme ? "checkmark.circle.fill" : c.symbol,
-    })),
+    open && subSheet === "theme",
+    [
+      { id: "header", kind: "header", label: "Theme", sfSymbol: "paintbrush.fill" },
+      ...choices.map((c) => ({
+        id: c.id,
+        label: c.name,
+        ...(c.hint ? { detail: c.hint } : {}),
+        sfSymbol: c.id === theme ? "checkmark.circle.fill" : c.symbol,
+      })),
+    ],
     {
-      onClose: () => setPickingTheme(false),
+      onClose: () => setSubSheet(null),
       onRow: (rowId) => {
-        // Picking a theme here is a choice to stop following the desktop's.
         const themes = useThemeStore.getState();
         themes.setSyncWithDesktop(false);
         themes.setTheme(rowId as ThemeOption);
         haptics.selection();
-        setPickingTheme(false);
+        setSubSheet(null);
       },
-    }
+    },
+    tint
+  );
+
+  useNativeSheet(
+    "default-tab",
+    open && subSheet === "defaultTab",
+    [
+      { id: "header", kind: "header", label: "Default Project Tab", detail: "When opening a project", sfSymbol: "rectangle.grid.1x2.fill" },
+      ...DEFAULT_TABS.map((item) => ({
+        id: item.id,
+        label: item.name,
+        detail: item.hint,
+        sfSymbol: item.id === defaultProjectTab ? "checkmark.circle.fill" : item.sfSymbol,
+      })),
+    ],
+    {
+      onClose: () => setSubSheet(null),
+      onRow: (rowId) => {
+        setDefaultProjectTab(rowId as DefaultProjectTab);
+        haptics.selection();
+        setSubSheet(null);
+      },
+    },
+    tint
   );
 
   const others = portals.filter((p) => !(p.id === activeId && connected));
@@ -109,7 +154,7 @@ function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void 
       kind: "header",
       label: connected ? "Connected" : status === "connecting" || status === "pairing" ? "Connecting..." : "Not Connected",
       detail: connected ? desktopName || "Desktop" : error || "No desktop",
-      sfSymbol: connected ? "wifi" : "wifi.slash",
+      sfSymbol: connected ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark",
     },
     ...(connected ? [{ id: "disconnect", label: "Disconnect", sfSymbol: "xmark.circle", destructive: true }] : []),
     ...others.map((p) => ({
@@ -124,10 +169,16 @@ function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void 
       sfSymbol: "qrcode.viewfinder",
     },
     {
+      id: "defaultTab",
+      label: "Default Project Tab",
+      detail: defaultTabName,
+      sfSymbol: "rectangle.grid.1x2.fill",
+    },
+    {
       id: "theme",
       label: "Theme",
       detail: themeName,
-      sfSymbol: "paintbrush",
+      sfSymbol: "paintbrush.fill",
     },
     {
       id: "sync",
@@ -144,32 +195,40 @@ function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void 
     },
   ];
 
-  useNativeSheet("settings", open && !pickingTheme, rows, {
-    onClose,
-    onRow: (rowId) => {
-      if (rowId === "disconnect") {
-        useConnectionStore.getState().disconnect();
-        haptics.notify("warning");
-      } else if (rowId === "desktops") {
-        useUiStore.getState().openSheet("connect");
-      } else if (rowId === "theme") {
-        setPickingTheme(true);
-      } else if (rowId.startsWith("portal:")) {
-        useConnectionStore.getState().selectPortal(rowId.slice("portal:".length)).then(
-          () => haptics.notify("success"),
-          (err) => showAlert("Connection Failed", err instanceof Error ? err.message : "Failed to connect")
-        );
-        onClose();
-      }
+  useNativeSheet(
+    "settings",
+    open && subSheet === null,
+    rows,
+    {
+      onClose,
+      onRow: (rowId) => {
+        if (rowId === "disconnect") {
+          useConnectionStore.getState().disconnect();
+          haptics.notify("warning");
+        } else if (rowId === "desktops") {
+          useUiStore.getState().openSheet("connect");
+        } else if (rowId === "theme") {
+          setSubSheet("theme");
+        } else if (rowId === "defaultTab") {
+          setSubSheet("defaultTab");
+        } else if (rowId.startsWith("portal:")) {
+          useConnectionStore.getState().selectPortal(rowId.slice("portal:".length)).then(
+            () => haptics.notify("success"),
+            (err) => showAlert("Connection Failed", err instanceof Error ? err.message : "Failed to connect")
+          );
+          onClose();
+        }
+      },
+      onField: (rowId, value) => {
+        if (rowId === "sync") {
+          useThemeStore.getState().setSyncWithDesktop(value === "true");
+          if (value === "true") useConnectionStore.getState().requestStatus();
+        }
+        haptics.selection();
+      },
     },
-    onField: (rowId, value) => {
-      if (rowId === "sync") {
-        useThemeStore.getState().setSyncWithDesktop(value === "true");
-        if (value === "true") useConnectionStore.getState().requestStatus();
-      }
-      haptics.selection();
-    },
-  });
+    tint
+  );
   return null;
 }
 
@@ -183,6 +242,8 @@ function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void })
   const desktopName = useConnectionStore((s) => s.desktopDeviceName);
   const hasPortals = useConnectionStore((s) => s.linkedPortals.length > 0);
   const { theme, setTheme, syncWithDesktop, setSyncWithDesktop } = useThemeStore();
+  const defaultProjectTab = useUiStore((s) => s.defaultProjectTab);
+  const setDefaultProjectTab = useUiStore((s) => s.setDefaultProjectTab);
   const [version, setVersion] = useState("");
   const connected = status === "connected";
 
@@ -202,7 +263,7 @@ function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void })
       <Section title="Connection" description="Manage your desktop connection.">
         <div className={cn("mb-4 flex items-center justify-between rounded-xl p-4", connected ? "bg-primary/10" : "bg-muted")}>
           <div className="flex min-w-0 items-center">
-            {connected ? <Wifi className="size-5 shrink-0 text-primary" /> : <WifiOff className="size-5 shrink-0 text-muted-foreground" />}
+            {connected ? <Monitor className="size-5 shrink-0 text-primary" /> : <MonitorOff className="size-5 shrink-0 text-muted-foreground" />}
             <div className="ml-3 min-w-0">
               <div className={cn("font-medium", connected ? "text-primary" : "text-muted-foreground")}>
                 {connected ? "Connected" : status === "connecting" ? "Connecting..." : "Not Connected"}
@@ -231,16 +292,44 @@ function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void })
         </Section>
       )}
 
+      <Section title="Navigation" description="Choose which tab opens when selecting a project.">
+        <div className="space-y-2.5">
+          {DEFAULT_TABS.map(({ id, name, hint, icon: Icon }) => {
+            const active = defaultProjectTab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => {
+                  setDefaultProjectTab(id);
+                  haptics.selection();
+                }}
+                className={cn(
+                  "m-pressable flex w-full items-center justify-between rounded-xl border p-4",
+                  active ? "border-primary bg-primary/5" : "border-border bg-card"
+                )}
+              >
+                <span className="flex items-center text-left">
+                  <Icon className={cn("size-5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
+                  <span className="ml-3">
+                    <span className={cn("block font-medium", active ? "text-foreground" : "text-muted-foreground")}>{name}</span>
+                    <span className="block text-xs text-muted-foreground">{hint}</span>
+                  </span>
+                </span>
+                {active && <Check className="size-5 shrink-0 text-primary" />}
+              </button>
+            );
+          })}
+        </div>
+      </Section>
+
       <Section title="Appearance" description="Customize the look and feel of the app.">
-        <div className="mb-5 space-y-3">
+        <div className="mb-5 space-y-2.5">
           {THEMES.map(({ id, name, hint, icon: Icon }) => {
             const active = theme === id;
             return (
               <button
                 key={id}
                 onClick={() => {
-                  // Picking a theme here is a choice to stop following the desktop's;
-                  // otherwise the next status update would quietly undo it.
                   setSyncWithDesktop(false);
                   setTheme(id);
                   haptics.impact("light");
@@ -251,20 +340,20 @@ function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void })
                 )}
               >
                 <span className="flex items-center">
-                  <Icon className={cn("size-5", active ? "text-foreground" : "text-muted-foreground")} />
+                  <Icon className={cn("size-5", active ? "text-primary" : "text-muted-foreground")} />
                   <span className="ml-3 text-left">
                     <span className={cn("block font-medium", active ? "text-foreground" : "text-muted-foreground")}>{name}</span>
                     {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
                   </span>
                 </span>
-                {active && <Check className="size-5 text-foreground" />}
+                {active && <Check className="size-5 text-primary" />}
               </button>
             );
           })}
           {theme === "custom" && (
             <div className="flex items-center justify-between rounded-xl border border-primary bg-primary/5 p-4">
               <span className="font-medium text-foreground">Custom (from desktop)</span>
-              <Check className="size-5 text-foreground" />
+              <Check className="size-5 text-primary" />
             </div>
           )}
         </div>

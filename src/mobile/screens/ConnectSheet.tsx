@@ -114,22 +114,28 @@ export function AddDesktop({ onPaired }: { onPaired?: () => void }) {
           Enter Address Instead
         </MButton>
       ) : (
-        <div className="space-y-3 rounded-xl border border-border p-4">
+        <form
+          className="space-y-3 rounded-xl border border-border p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (address.trim() && passphrase.trim() && !pairing) pairManually();
+          }}
+        >
           <Field label="Desktop address" hint="The Tailscale address shown in Orca's Remote Portal settings">
             <TextInput placeholder="100.101.102.103" value={address} onChange={(e) => setAddress(e.target.value)} inputMode="url" />
           </Field>
           <Field label="Passphrase">
-            <TextInput placeholder="apple-banana-cherry-..." value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
+            <TextInput placeholder="apple-banana-cherry-..." value={passphrase} onChange={(e) => setPassphrase(e.target.value)} enterKeyHint="go" />
           </Field>
           <div className="flex gap-3">
-            <MButton variant="outline" className="flex-1" onClick={() => setManual(false)} disabled={pairing}>
+            <MButton type="button" variant="outline" className="flex-1" onClick={() => setManual(false)} disabled={pairing}>
               Cancel
             </MButton>
-            <MButton className="flex-1" onClick={pairManually} loading={pairing} disabled={!address.trim() || !passphrase.trim()}>
+            <MButton type="submit" className="flex-1" loading={pairing} disabled={!address.trim() || !passphrase.trim()}>
               {pairing ? "Pairing..." : "Pair"}
             </MButton>
           </div>
-        </div>
+        </form>
       )}
       {scanning && (
         <Scanner
@@ -217,7 +223,7 @@ export function LinkedDesktops({ onSwitched }: { onSwitched?: () => void }) {
 
 function Card({ title, icon, description, children }: { title: string; icon?: React.ReactNode; description?: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-2xl border border-border bg-background p-4">
+    <section className="rounded-2xl bg-card p-4 shadow-sm ring-1 ring-border/70">
       <div className="flex items-center gap-2">
         {icon}
         <h3 className="font-semibold text-foreground">{title}</h3>

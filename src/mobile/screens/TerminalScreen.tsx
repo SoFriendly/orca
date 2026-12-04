@@ -9,7 +9,7 @@ import {
   Plus,
   Send,
   Sparkles,
-  Terminal as TerminalIcon,
+  SquareTerminal,
   Wand2,
   X,
 } from "lucide-react";
@@ -49,7 +49,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
   const invoke = useConnectionStore((s) => s.invoke);
 
   const ready = useConnectionStore((s) => s.hasReceivedInitialStatus);
-  const [activeTerminalId, setActiveTerminal] = useState<string | null>(null);
+  const [activeTerminalByProject, setActiveTerminalByProject] = useState<Record<string, string>>({});
   const spawnTerminal = useTerminalStore((s) => s.spawnTerminal);
   const killTerminal = useTerminalStore((s) => s.killTerminal);
   const sendInput = useTerminalStore((s) => s.sendInput);
@@ -69,23 +69,34 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const terminalRef = useRef<RemoteXtermHandle>(null);
-  const autoLaunched = useRef(false);
+  const autoLaunchedProjects = useRef<Set<string>>(new Set());
   const focusOnReturn = useRef<"input" | "terminal" | null>(null);
 
   const isConnected = status === "connected";
+  const projectId = activeProject?.id || "";
   const projectPath = activeProject?.path || "";
 
   // Assistant terminals belong to the Assistant tab.
   const shellTerminals = remoteTerminals.filter((t) => t.type === "shell" && activeProject && belongsToProject(t, activeProject, projects));
+  const activeTerminalId = projectId ? activeTerminalByProject[projectId] : undefined;
   const currentTerminal =
     shellTerminals.find((t) => t.id === activeTerminalId) ?? shellTerminals[0];
   const currentId = currentTerminal?.id ?? null;
 
+  // Reset Smart Shell draft when switching projects.
+  useEffect(() => {
+    setShowNLT(false);
+    setGenerated(null);
+    setAiInput("");
+  }, [projectId]);
+
   const openShell = useCallback(async () => {
-    if (!projectPath) return false;
+    const project = useConnectionStore.getState().activeProject;
+    if (!project) return false;
     setSpawning(true);
     try {
-      setActiveTerminal(await spawnTerminal(projectPath));
+      const id = await spawnTerminal(project.path);
+      setActiveTerminalByProject((prev) => ({ ...prev, [project.id]: id }));
       return true;
     } catch (err) {
       showAlert("Error", errorText(err, "Failed to start a terminal"));
@@ -93,15 +104,16 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
     } finally {
       setSpawning(false);
     }
-  }, [projectPath, spawnTerminal]);
+  }, [spawnTerminal]);
 
-  // Open a shell the first time the tab is shown.
+  // Open a shell the first time a project's Terminal tab is shown with no running shells.
   const shellCount = shellTerminals.length;
   useEffect(() => {
-    if (!active || !ready || !projectPath || !isConnected || autoLaunched.current) return;
-    autoLaunched.current = true;
+    if (!active || !ready || !projectId || !projectPath || !isConnected) return;
+    if (autoLaunchedProjects.current.has(projectId)) return;
+    autoLaunchedProjects.current.add(projectId);
     if (shellCount === 0) openShell();
-  }, [active, ready, projectPath, isConnected, shellCount, openShell]);
+  }, [active, ready, projectId, projectPath, isConnected, shellCount, openShell]);
 
   // Leaving the tab drops the keyboard; coming back restores what was focused.
   useEffect(() => {
@@ -152,8 +164,8 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
   };
 
   const handleSelect = (terminalId: string) => {
-    if (terminalId === currentId) return;
-    setActiveTerminal(terminalId);
+    if (terminalId === currentId || !projectId) return;
+    setActiveTerminalByProject((prev) => ({ ...prev, [projectId]: terminalId }));
     haptics.selection();
   };
 
@@ -246,40 +258,43 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
   return (
     <>
       <ProjectBar />
-      <div ref={rootRef} className="m-bottom-inset flex min-h-0 flex-1 flex-col md:flex-row">
+      <div ref={rootRef} className="m-bottom-inset flex min-h-0 flex-1 flex-col border-t border-border/70 md:flex-row">
         {/* Wide displays: the terminal list is a permanent column. */}
-        <aside className="hidden w-64 shrink-0 flex-col border-r border-border bg-card md:flex lg:w-72">
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-border/80 bg-card/70 md:flex lg:w-68">
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
-            <SectionLabel className="mb-2">Terminals</SectionLabel>
+            <SectionLabel className="mb-2">Terminals ({shellTerminals.length})</SectionLabel>
             <div className="flex flex-col gap-1">
               {shellTerminals.map((terminal) => {
                 const selected = terminal.id === currentId;
                 return (
                   <div
                     key={terminal.id}
-                    className={cn("flex items-center rounded-lg", selected ? "bg-secondary" : "bg-transparent")}
+                    className={cn(
+                      "flex items-center rounded-xl transition-colors",
+                      selected ? "bg-primary/12 ring-1 ring-primary/30" : "bg-transparent"
+                    )}
                   >
                     <button
                       className="m-pressable flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 pl-2.5 text-left"
                       aria-current={selected}
                       onClick={() => handleSelect(terminal.id)}
                     >
-                      <TerminalIcon
-                        className={cn("size-3.5 shrink-0", selected ? "text-foreground" : "text-muted-foreground")}
+                      <SquareTerminal
+                        className={cn("size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")}
                       />
                       <span className="min-w-0 flex-1">
                         <span
-                          className={cn("block truncate text-sm", selected ? "text-foreground" : "text-muted-foreground")}
+                          className={cn("block truncate text-sm font-medium", selected ? "text-foreground" : "text-muted-foreground")}
                         >
                           {terminal.title}
                         </span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {terminal.cwd}
+                        <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                          {terminal.cwd.split("/").slice(-2).join("/")}
                         </span>
                       </span>
                     </button>
                     <button
-                      className="m-pressable flex size-11 shrink-0 items-center justify-center text-muted-foreground"
+                      className="m-pressable flex size-10 shrink-0 items-center justify-center text-muted-foreground"
                       aria-label={`Close ${terminal.title}`}
                       onClick={() => handleCloseTerminal(terminal.id)}
                     >
@@ -292,7 +307,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             <MButton
               variant="outline"
               size="sm"
-              className="mt-2 w-full"
+              className="mt-2.5 w-full"
               icon={<Plus className="size-4" />}
               loading={spawning}
               onClick={handleNewTerminal}
@@ -303,30 +318,38 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* Narrow displays: tabs. Wide: the open terminal's name. */}
-          <div className="flex shrink-0 items-center border-b border-border py-0.5 pl-2 pr-1">
+          {/* Narrow displays: tabs + new shell button. Wide: only shown when a terminal is open. */}
+          <div
+            className={cn(
+              "flex shrink-0 items-center border-b border-border/80 bg-card/50 py-0.5 pl-2 pr-1",
+              !currentTerminal && "md:hidden"
+            )}
+          >
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none md:hidden">
               {shellTerminals.map((terminal) => {
                 const selected = terminal.id === currentId;
                 return (
                   <div
                     key={terminal.id}
-                    className={cn("flex shrink-0 items-center rounded-lg", selected ? "bg-secondary" : "bg-transparent")}
+                    className={cn(
+                      "flex shrink-0 items-center rounded-xl transition-colors",
+                      selected ? "bg-card shadow-sm ring-1 ring-border/80" : "bg-transparent"
+                    )}
                   >
                     <button
                       className="m-pressable flex h-9 max-w-40 items-center gap-2 pl-3"
                       aria-current={selected}
                       onClick={() => handleSelect(terminal.id)}
                     >
-                      <TerminalIcon
-                        className={cn("size-3.5 shrink-0", selected ? "text-foreground" : "text-muted-foreground")}
+                      <SquareTerminal
+                        className={cn("size-3.5 shrink-0", selected ? "text-primary" : "text-muted-foreground")}
                       />
-                      <span className={cn("truncate text-sm", selected ? "text-foreground" : "text-muted-foreground")}>
+                      <span className={cn("truncate text-sm font-medium", selected ? "text-foreground" : "text-muted-foreground")}>
                         {terminal.title}
                       </span>
                     </button>
                     <button
-                      className="m-pressable flex h-9 w-9 shrink-0 items-center justify-center text-muted-foreground"
+                      className="m-pressable flex h-9 w-8 shrink-0 items-center justify-center text-muted-foreground"
                       aria-label={`Close ${terminal.title}`}
                       onClick={() => handleCloseTerminal(terminal.id)}
                     >
@@ -336,11 +359,12 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                 );
               })}
             </div>
-            <div className="hidden min-w-0 flex-1 items-center gap-2 px-1 md:flex">
+            <div className="hidden min-w-0 flex-1 items-center gap-2 px-2 md:flex">
               {currentTerminal && (
                 <>
-                  <span className="shrink-0 text-sm font-medium text-foreground">{currentTerminal.title}</span>
-                  <span className="truncate text-xs text-muted-foreground">
+                  <SquareTerminal className="size-4 shrink-0 text-primary" />
+                  <span className="shrink-0 text-sm font-semibold text-foreground">{currentTerminal.title}</span>
+                  <span className="truncate font-mono text-xs text-muted-foreground">
                     {currentTerminal.cwd}
                   </span>
                 </>
@@ -351,7 +375,6 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             )}
             <IconButton icon={Plus} label="New Shell" className="md:hidden" disabled={spawning} onClick={handleNewTerminal} />
           </div>
-
 
           <div className="flex min-h-0 flex-1 flex-col">
             {currentId && (
@@ -365,11 +388,12 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             )}
             {shellTerminals.length === 0 &&
               (spawning ? (
-                <div className="flex flex-1 items-center justify-center">
-                  <Loader2 className="size-6 animate-spin text-muted-foreground" />
+                <div className="flex flex-1 flex-col items-center justify-center gap-3">
+                  <Loader2 className="size-6 animate-spin text-primary" />
+                  <p className="text-sm text-muted-foreground">Starting shell…</p>
                 </div>
               ) : (
-                <EmptyState icon={TerminalIcon} title="Terminal ready" message={projectPath}>
+                <EmptyState icon={SquareTerminal} title="Terminal ready" message={projectPath}>
                   <div className="flex flex-col items-stretch gap-2">
                     <MButton icon={<Plus className="size-4" />} onClick={handleNewTerminal}>
                       New Shell
@@ -379,7 +403,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               ))}
           </div>
 
-          {showNLT && (
+          {currentId && showNLT && (
             <div className="max-h-[55%] shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-card p-3">
               <div className="mb-2 flex items-center gap-2">
                 <Wand2 className="size-4 text-ai" />
@@ -425,97 +449,97 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
           )}
 
           {/* A friendlier way to type than the emulator: history and send on return. */}
-          <form
-            className="flex shrink-0 items-center border-t border-border bg-card pl-1 pr-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSend();
-            }}
-          >
-            <button
-              type="button"
-              aria-label="Natural Language Terminal"
-              aria-pressed={showNLT}
-              {...keyTap(() => setShowNLT(!showNLT))}
-              className={cn(
-                "m-pressable flex size-10 shrink-0 items-center justify-center rounded-lg text-primary",
-                showNLT && "bg-secondary"
-              )}
-            >
-              <Sparkles className="size-[18px]" />
-            </button>
-            <span className="ml-1 mr-2 font-mono text-primary">$</span>
-            <input
-              ref={inputRef}
-              className="h-12 min-w-0 flex-1 bg-transparent font-mono text-foreground outline-none placeholder:text-muted-foreground"
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                setHistoryIndex(-1);
+          {currentId && (
+            <form
+              className="flex shrink-0 items-center border-t border-border bg-card pl-1 pr-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSend();
               }}
-              onKeyDown={(e) => {
-                if (e.metaKey && e.key === "Backspace") {
-                  e.preventDefault();
-                  setInput("");
+            >
+              <button
+                type="button"
+                aria-label="Natural Language Terminal"
+                aria-pressed={showNLT}
+                {...keyTap(() => setShowNLT(!showNLT))}
+                className={cn(
+                  "m-pressable flex size-10 shrink-0 items-center justify-center rounded-lg text-primary",
+                  showNLT && "bg-primary/15"
+                )}
+              >
+                <Sparkles className="size-[18px]" />
+              </button>
+              <span className="ml-1 mr-2 font-mono text-primary">$</span>
+              <input
+                ref={inputRef}
+                className="h-12 min-w-0 flex-1 bg-transparent font-mono text-foreground outline-none placeholder:text-muted-foreground"
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
                   setHistoryIndex(-1);
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  handleHistoryUp();
-                } else if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  handleHistoryDown();
-                }
-              }}
-              placeholder="Enter command..."
-              autoCapitalize="none"
-              autoCorrect="on"
-              autoComplete="off"
-              spellCheck
-              enterKeyHint="send"
-              disabled={!currentId}
-            />
-            {historyIndex !== -1 && (
-              <button
-                type="button"
-                aria-label="Next command"
-                {...keyTap(handleHistoryDown)}
-                className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary"
-              >
-                <ArrowDown className="size-[18px]" />
-              </button>
-            )}
-            {commandHistory.length > 0 && (
-              <button
-                type="button"
-                aria-label="Previous command"
-                {...keyTap(handleHistoryUp)}
-                className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary"
-              >
-                <History className="size-[18px]" />
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label="New line"
-              {...keyTap(handleNewLine)}
-              disabled={!currentId}
-              className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary disabled:opacity-40"
-            >
-              <CornerDownLeft className="size-[18px]" />
-            </button>
-            <button
-              type="button"
-              aria-label="Send"
-              {...keyTap(handleSend)}
-              disabled={!currentId || !input.trim()}
-              className={cn(
-                "m-pressable flex size-11 shrink-0 items-center justify-center",
-                input.trim() ? "text-primary" : "text-muted-foreground"
+                }}
+                onKeyDown={(e) => {
+                  if (e.metaKey && e.key === "Backspace") {
+                    e.preventDefault();
+                    setInput("");
+                    setHistoryIndex(-1);
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    handleHistoryUp();
+                  } else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    handleHistoryDown();
+                  }
+                }}
+                placeholder="Enter command..."
+                autoCapitalize="none"
+                autoCorrect="on"
+                autoComplete="off"
+                spellCheck
+                enterKeyHint="send"
+              />
+              {historyIndex !== -1 && (
+                <button
+                  type="button"
+                  aria-label="Next command"
+                  {...keyTap(handleHistoryDown)}
+                  className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary"
+                >
+                  <ArrowDown className="size-[18px]" />
+                </button>
               )}
-            >
-              <Send className="size-[18px]" />
-            </button>
-          </form>
+              {commandHistory.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Previous command"
+                  {...keyTap(handleHistoryUp)}
+                  className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary"
+                >
+                  <History className="size-[18px]" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="New line"
+                {...keyTap(handleNewLine)}
+                className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary"
+              >
+                <CornerDownLeft className="size-[18px]" />
+              </button>
+              <button
+                type="button"
+                aria-label="Send"
+                {...keyTap(handleSend)}
+                disabled={!input.trim()}
+                className={cn(
+                  "m-pressable flex size-11 shrink-0 items-center justify-center",
+                  input.trim() ? "text-primary" : "text-muted-foreground"
+                )}
+              >
+                <Send className="size-[18px]" />
+              </button>
+            </form>
+          )}
         </div>
       </div>
     </>

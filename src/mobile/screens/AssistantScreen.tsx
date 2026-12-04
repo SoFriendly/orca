@@ -2,13 +2,16 @@
 // Assistants already running in this project on the desktop show up here too.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Bot,
-  Check,
+  Braces,
+  ChevronRight,
   ClipboardPaste,
+  Code2,
   CornerDownLeft,
   Loader2,
   Plus,
-  Terminal as TerminalIcon,
+  Rocket,
+  Sparkles,
+  SquareTerminal,
   X,
 } from "lucide-react";
 import { belongsToProject } from "@/lib/terminalSessions";
@@ -18,6 +21,8 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { showAlert } from "../stores/uiStore";
 import { haptics, keyTap } from "../lib/platform";
+import { primaryHex } from "../native/chrome";
+import { nativeSheets, useNativeSheet } from "../native/sheets";
 import { ProjectBar, ProjectGate } from "../components/common";
 import { Badge, IconButton, SectionLabel, Sheet } from "../components/ui";
 import RemoteXterm, { type RemoteXtermHandle } from "../components/RemoteXterm";
@@ -34,6 +39,54 @@ const ASSISTANT_OPTIONS: AssistantOption[] = [
   ...BUILT_IN_ASSISTANTS.map(({ id, name, command, description }) => ({ id, name, command, description })),
   { id: "shell", name: "Shell", command: "", description: "A plain shell in this project" },
 ];
+
+/** Distinct visual identity per assistant so the picker and tabs are immediately scannable. */
+function assistantMeta(idOrTitle: string): {
+  icon: typeof Sparkles;
+  sfSymbol: string;
+  badgeClass: string;
+  tabIconClass: string;
+} {
+  const key = idOrTitle.toLowerCase();
+  if (key.includes("claude")) {
+    return {
+      icon: Sparkles,
+      sfSymbol: "sparkles",
+      badgeClass: "bg-amber-500/15 text-amber-500",
+      tabIconClass: "text-amber-500",
+    };
+  }
+  if (key.includes("agy") || key.includes("antigravity")) {
+    return {
+      icon: Rocket,
+      sfSymbol: "bolt.fill",
+      badgeClass: "bg-primary/15 text-primary",
+      tabIconClass: "text-primary",
+    };
+  }
+  if (key.includes("codex")) {
+    return {
+      icon: Code2,
+      sfSymbol: "chevron.left.forwardslash.chevron.right",
+      badgeClass: "bg-emerald-500/15 text-emerald-500",
+      tabIconClass: "text-emerald-500",
+    };
+  }
+  if (key.includes("opencode")) {
+    return {
+      icon: Braces,
+      sfSymbol: "curlybraces",
+      badgeClass: "bg-sky-500/15 text-sky-500",
+      tabIconClass: "text-sky-500",
+    };
+  }
+  return {
+    icon: SquareTerminal,
+    sfSymbol: "apple.terminal.fill",
+    badgeClass: "bg-success-soft text-success",
+    tabIconClass: "text-success",
+  };
+}
 
 /** What to offer when the desktop can't say what is installed. */
 const FALLBACK_INSTALLED = BUILT_IN_ASSISTANTS.map((a) => a.command);
@@ -52,28 +105,31 @@ function AssistantPicker({
       {ASSISTANT_OPTIONS.map((option) => {
         const isShell = option.command === "";
         const isInstalled = isShell || installed.includes(option.command);
+        const meta = assistantMeta(option.id);
+        const Icon = meta.icon;
         return (
           <button
             key={option.id}
             disabled={!isInstalled}
             onClick={() => onPick(option)}
-            className="m-pressable flex min-h-16 w-full items-center gap-3 rounded-xl border border-border bg-card p-3.5 text-left disabled:opacity-60"
+            className="m-pressable flex min-h-16 w-full items-center gap-3.5 rounded-2xl bg-card p-3.5 text-left shadow-sm ring-1 ring-border/70 disabled:opacity-50"
           >
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-              {isShell ? (
-                <TerminalIcon className="size-5 text-success" />
-              ) : (
-                <Bot className={cn("size-5", isInstalled ? "text-info" : "text-muted-foreground")} />
+            <div
+              className={cn(
+                "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                isInstalled ? meta.badgeClass : "bg-muted text-muted-foreground"
               )}
+            >
+              <Icon className="size-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className={cn("text-[15px] font-medium", isInstalled ? "text-foreground" : "text-muted-foreground")}>
+              <div className={cn("text-[15px] font-semibold", isInstalled ? "text-foreground" : "text-muted-foreground")}>
                 {option.name}
               </div>
-              <div className="text-xs text-muted-foreground">{option.description}</div>
+              <div className="line-clamp-2 text-xs text-muted-foreground">{option.description}</div>
             </div>
             {isInstalled ? (
-              <Check className="size-4 shrink-0 text-success" />
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
             ) : checking ? (
               <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />
             ) : (
@@ -91,20 +147,28 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   const activeProject = useConnectionStore((s) => s.activeProject);
   const projects = useConnectionStore((s) => s.availableProjects);
   const remoteTerminals = useConnectionStore((s) => s.remoteTerminals);
-  const hasReceivedInitialStatus = useConnectionStore((s) => s.hasReceivedInitialStatus);
   const tabs = remoteTerminals.filter((t) => t.type === "assistant" && activeProject && belongsToProject(t, activeProject, projects));
   const [starting, setStarting] = useState(false);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [activeTabByProject, setActiveTabByProject] = useState<Record<string, string>>({});
   const [showLauncher, setShowLauncher] = useState(false);
   const [installedCommands, setInstalledCommands] = useState<string[]>([]);
   const [isCheckingInstalled, setIsCheckingInstalled] = useState(true);
   const terminalRef = useRef<RemoteXtermHandle>(null);
 
-  const firstLoadDone = useRef(false);
   const isConnected = status === "connected";
-  const projectPath = activeProject?.path || "";
+  const projectId = activeProject?.id || "";
+  const activeTabId = projectId ? activeTabByProject[projectId] : undefined;
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const activeTerminalId = activeTab?.id;
+
+  const setActiveTabForProject = useCallback(
+    (tabId: string) => {
+      const pid = useConnectionStore.getState().activeProject?.id;
+      if (!pid) return;
+      setActiveTabByProject((prev) => ({ ...prev, [pid]: tabId }));
+    },
+    []
+  );
 
   // Which assistants does the desktop have installed?
   useEffect(() => {
@@ -140,14 +204,14 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   }, [isConnected]);
 
   const launch = useCallback(async (option: AssistantOption) => {
-    const path = useConnectionStore.getState().activeProject?.path;
-    if (!path) return;
+    const project = useConnectionStore.getState().activeProject;
+    if (!project) return;
 
     setStarting(true);
     setShowLauncher(false);
     try {
-      const id = await useTerminalStore.getState().spawnTerminal(path, option.command, "assistant", option.name);
-      setActiveTabId(id);
+      const id = await useTerminalStore.getState().spawnTerminal(project.path, option.command, "assistant", option.name);
+      setActiveTabByProject((prev) => ({ ...prev, [project.id]: id }));
       haptics.impact("light");
     } catch (err) {
       showAlert("Failed to launch assistant", String(err));
@@ -156,21 +220,43 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
     }
   }, []);
 
-  useEffect(() => {
-    if (!active || !isConnected || !projectPath || !hasReceivedInitialStatus || isCheckingInstalled || firstLoadDone.current) return;
-    firstLoadDone.current = true;
-    if (tabs.length || starting) return;
-    const command = installedCommands.includes("claude") ? "claude" : installedCommands[0];
-    const option = ASSISTANT_OPTIONS.find((o) => o.command === command);
-    if (option) launch(option);
-  }, [active, isConnected, projectPath, hasReceivedInitialStatus, isCheckingInstalled, tabs.length, starting, installedCommands, launch]);
-
   // Don't leave the keyboard typing into a terminal nobody can see.
   useEffect(() => {
     if (active) return;
     terminalRef.current?.blur();
     setShowLauncher(false);
   }, [active]);
+
+  // Refresh status whenever returning to this tab so desktop-spawned assistants show up.
+  useEffect(() => {
+    if (active && isConnected) useConnectionStore.getState().requestStatus();
+  }, [active, isConnected]);
+
+  const useNativeLauncher = nativeSheets();
+  const availableOptions = ASSISTANT_OPTIONS.filter(
+    (o) => o.command === "" || installedCommands.includes(o.command)
+  );
+  useNativeSheet(
+    "launch-assistant",
+    showLauncher && active && useNativeLauncher,
+    [
+      { id: "header", kind: "header", label: "Launch Assistant", detail: activeProject?.name, sfSymbol: "sparkles" },
+      ...availableOptions.map((option) => ({
+        id: `launch:${option.id}`,
+        label: option.name,
+        detail: option.description,
+        sfSymbol: assistantMeta(option.id).sfSymbol,
+      })),
+    ],
+    {
+      onClose: () => setShowLauncher(false),
+      onRow: (rowId) => {
+        const opt = ASSISTANT_OPTIONS.find((o) => `launch:${o.id}` === rowId);
+        if (opt) launch(opt);
+      },
+    },
+    primaryHex()
+  );
 
   const closeTab = async (tabId: string) => {
     haptics.impact("medium");
@@ -205,79 +291,85 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   }
 
   const toolButton =
-    "m-pressable flex h-11 w-10 shrink-0 items-center justify-center rounded-lg text-primary";
+    "m-pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-primary";
 
   return (
     <>
       <ProjectBar />
 
-      {/* Sessions */}
-      <div className="flex h-12 shrink-0 items-center border-b border-border pl-2 pr-1">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none">
-          {tabs.length === 0 && <SectionLabel>Assistants</SectionLabel>}
-          {tabs.map((tab) => {
-            const selected = tab.id === activeTerminalId;
-            const Icon = tab.title === "Shell" ? TerminalIcon : Bot;
-            return (
-              <div
-                key={tab.id}
-                className={cn("flex h-9 shrink-0 items-center rounded-lg", selected ? "bg-secondary" : "bg-transparent")}
-              >
-                <button
-                  {...keyTap(() => {
-                    if (!selected) haptics.selection();
-                    setActiveTabId(tab.id);
-                  })}
-                  aria-pressed={selected}
+      {/* Sessions bar: shown once there are running sessions */}
+      {tabs.length > 0 && (
+        <div className="flex h-12 shrink-0 items-center border-b border-border/80 bg-card/50 pl-2 pr-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none">
+            {tabs.map((tab) => {
+              const selected = tab.id === activeTerminalId;
+              const meta = assistantMeta(tab.title);
+              const Icon = meta.icon;
+              return (
+                <div
+                  key={tab.id}
                   className={cn(
-                    "m-pressable flex h-9 items-center gap-2 pl-3 pr-1 text-sm",
-                    selected ? "text-foreground" : "text-muted-foreground"
+                    "flex h-9 shrink-0 items-center rounded-xl transition-colors",
+                    selected ? "bg-card shadow-sm ring-1 ring-border/80" : "bg-transparent"
                   )}
                 >
-                  <Icon className="size-3.5 shrink-0" />
-                  <span className="max-w-36 truncate">{tab.title}</span>
-                </button>
-                <button
-                  onClick={() => closeTab(tab.id)}
-                  aria-label={`Close ${tab.title}`}
-                  className="m-pressable flex h-9 w-9 items-center justify-center text-muted-foreground"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <button
+                    {...keyTap(() => {
+                      if (!selected) haptics.selection();
+                      setActiveTabForProject(tab.id);
+                    })}
+                    aria-pressed={selected}
+                    className={cn(
+                      "m-pressable flex h-9 items-center gap-2 pl-3 pr-1 text-sm font-medium",
+                      selected ? "text-foreground" : "text-muted-foreground"
+                    )}
+                  >
+                    <Icon className={cn("size-3.5 shrink-0", selected ? meta.tabIconClass : "text-muted-foreground")} />
+                    <span className="max-w-36 truncate">{tab.title}</span>
+                  </button>
+                  <button
+                    onClick={() => closeTab(tab.id)}
+                    aria-label={`Close ${tab.title}`}
+                    className="m-pressable flex h-9 w-8 items-center justify-center text-muted-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
 
-        {activeTerminalId && (
-          <>
-            <button {...keyTap(() => send("\n"))} aria-label="New line" className={toolButton}>
-              <CornerDownLeft className="size-5" />
-            </button>
-            <button {...keyTap(paste)} aria-label="Paste" className={toolButton}>
-              <ClipboardPaste className="size-[18px]" />
-            </button>
-          </>
-        )}
-        <IconButton icon={Plus} label="Launch assistant" {...keyTap(() => setShowLauncher(true))} />
-      </div>
+          {activeTerminalId && (
+            <>
+              <button {...keyTap(() => send("\n"))} aria-label="New line" className={toolButton}>
+                <CornerDownLeft className="size-[18px]" />
+              </button>
+              <button {...keyTap(paste)} aria-label="Paste" className={toolButton}>
+                <ClipboardPaste className="size-[18px]" />
+              </button>
+            </>
+          )}
+          <IconButton icon={Plus} label="Launch assistant" {...keyTap(() => setShowLauncher(true))} />
+        </div>
+      )}
 
       {!activeTerminalId && !starting ? (
         <div className="m-scroll">
-          <div className="m-content px-4 py-6">
+          <div className="m-content px-5 py-6">
             <div className="flex flex-col items-center px-4 pb-6 text-center">
-              <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
-                <Bot className="size-7" />
+              <div className="mb-3.5 flex size-14 items-center justify-center rounded-2xl bg-primary/12 text-primary">
+                <Sparkles className="size-7" />
               </div>
-              <h2 className="text-base font-semibold text-foreground">
-                {isCheckingInstalled ? "Loading..." : "No assistants running"}
+              <h2 className="text-lg font-semibold text-foreground">
+                {isCheckingInstalled ? "Checking assistants…" : "Launch an Assistant"}
               </h2>
-              <p className="mt-1.5 max-w-xs text-sm text-muted-foreground">
+              <p className="mt-1 max-w-xs text-sm text-muted-foreground">
                 {isCheckingInstalled
-                  ? "Checking installed coding assistants..."
-                  : "Tap + to launch a coding assistant"}
+                  ? "Looking for installed coding assistants on your desktop"
+                  : `Start a coding assistant in ${activeProject.name}`}
               </p>
             </div>
+            <SectionLabel className="mb-2.5">Available on Desktop</SectionLabel>
             <AssistantPicker installed={installedCommands} checking={isCheckingInstalled} onPick={launch} />
           </div>
         </div>
@@ -293,18 +385,18 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
             />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center">
-              <Bot className="size-8 text-muted-foreground" />
-              <p className="mt-4 text-sm text-muted-foreground">Starting assistant…</p>
+              <Loader2 className="size-7 animate-spin text-primary" />
+              <p className="mt-3.5 text-sm text-muted-foreground">Starting assistant…</p>
             </div>
           )}
         </div>
       )}
 
       <Sheet
-        open={showLauncher && active}
+        open={showLauncher && active && !useNativeLauncher}
         onClose={() => setShowLauncher(false)}
         title="Launch Assistant"
-        icon={<Bot className="size-5 text-info" />}
+        icon={<Sparkles className="size-5 text-primary" />}
       >
         <AssistantPicker installed={installedCommands} checking={isCheckingInstalled} onPick={launch} />
       </Sheet>

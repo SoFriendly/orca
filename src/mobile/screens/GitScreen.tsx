@@ -8,32 +8,33 @@ import {
   ArrowUp,
   Check,
   ChevronRight,
+  Copy,
   FileText,
-  GitBranch,
   GitCommit,
   Loader2,
   MoreHorizontal,
-  Plus,
   RefreshCw,
+  RotateCcw,
   Sparkles,
+  Undo2,
 } from "lucide-react";
-import type { Branch, Commit, FileDiff, Stash } from "@/types";
+import type { Commit, FileDiff, Stash } from "@/types";
 import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useGitStore } from "../stores/gitStore";
-import { showAlert, useUiStore } from "../stores/uiStore";
+import { confirm, showAlert, useUiStore } from "../stores/uiStore";
 import { haptics, relativeTime } from "../lib/platform";
 import { ProjectBar, ProjectGate } from "../components/common";
 import { Badge, IconButton, MButton, SectionLabel, Sheet, TextInput } from "../components/ui";
 import { RefreshScroll } from "../components/RefreshScroll";
-import { nativeChrome } from "../native/chrome";
+import { nativeChrome, primaryHex } from "../native/chrome";
 import { nativeSheets, useNativeSheet } from "../native/sheets";
 import { DiffView, MONO_FONT } from "./git/DiffView";
 
 /** At this width the file list and the open file's diff sit side by side. */
 const WIDE_QUERY = "(min-width: 700px)";
 
-const CARD = "overflow-hidden rounded-xl border border-border bg-card";
+const CARD = "overflow-hidden rounded-2xl bg-card shadow-sm ring-1 ring-border/70";
 const mono = { fontFamily: MONO_FONT };
 
 type FileKind = "added" | "modified" | "deleted";
@@ -42,13 +43,11 @@ interface ChangedFile {
   kind: FileKind;
   diff?: FileDiff;
 }
-type AlertButton = NonNullable<Parameters<typeof showAlert>[2]>[number];
 
 const errorText = (err: unknown, fallback: string) =>
   err instanceof Error ? err.message : typeof err === "string" && err ? err : fallback;
 
 const baseName = (path: string) => path.split("/").pop() || path;
-const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 // Git timestamps arrive as seconds in a string.
 const when = (timestamp: string) => relativeTime(/^\d+$/.test(timestamp) ? Number(timestamp) : timestamp);
 const stashTitle = (stash: Stash) => stash.message || `stash@{${stash.index}}`;
@@ -150,7 +149,7 @@ function FileRow({
   const dir = file.path.slice(0, file.path.length - name.length).replace(/\/$/, "");
   return (
     <div>
-      <div className={cn("flex items-center pl-1", wide && open && "bg-accent")}>
+      <div className={cn("flex items-center pl-1", wide && open && "bg-primary/10")}>
         <Checkbox
           checked={checked}
           kind={file.kind}
@@ -182,147 +181,33 @@ function FileRow({
   );
 }
 
-/* ------------------------------------------------------------ branches */
-
-function BranchPicker({ projectPath, branches }: { projectPath: string; branches: Branch[] }) {
-  const open = useGitStore((s) => s.showBranchPicker);
-  const { setShowBranchPicker, checkoutBranch, createBranch } = useGitStore.getState();
-  const [newName, setNewName] = useState("");
-  const [switching, setSwitching] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-
-  const checkout = async (branch: Branch) => {
-    if (branch.isHead) return setShowBranchPicker(false);
-    setSwitching(branch.name);
-    try {
-      await checkoutBranch(projectPath, branch.name);
-      setShowBranchPicker(false);
-      haptics.notify("success");
-    } catch (err) {
-      showAlert("Error", errorText(err, "Failed to checkout branch"));
-    } finally {
-      setSwitching(null);
-    }
-  };
-
-  const create = async () => {
-    const name = newName.trim();
-    if (!name) return;
-    setCreating(true);
-    try {
-      await createBranch(projectPath, name);
-      setNewName("");
-      haptics.notify("success");
-      // Back to the list (the system one, where there is one) to switch to it.
-      setNaming(false);
-    } catch (err) {
-      showAlert("Error", errorText(err, "Failed to create branch"));
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  // Switching is a list of taps, which UIKit draws as a system sheet. Naming a
-  // new branch needs a keyboard that leaves the name alone, so "New Branch"
-  // hands over to the HTML sheet below.
-  const local = branches.filter((b) => !b.isRemote);
-  const [naming, setNaming] = useState(false);
-  const native = nativeSheets() && !naming;
-  useEffect(() => {
-    if (!open) setNaming(false);
-  }, [open]);
-  useNativeSheet(
-    "branches",
-    open && native,
-    [
-      ...local.map((b) => ({
-        id: `branch:${b.name}`,
-        label: b.name,
-        sfSymbol: b.isHead ? "checkmark.circle.fill" : "arrow.triangle.branch",
-        ...(b.isHead ? { badge: "Current" } : {}),
-      })),
-      { id: "new", label: "New Branch", sfSymbol: "plus" },
-    ],
-    {
-      // Dismissed by hand. Our own closes (a row acted) take the entry away
-      // first, so they don't come back through here.
-      onClose: () => setShowBranchPicker(false),
-      onRow: (rowId) => {
-        if (rowId === "new") return setNaming(true);
-        const branch = local.find((b) => `branch:${b.name}` === rowId);
-        if (branch) checkout(branch);
-      },
-    }
-  );
-
-  return (
-    <Sheet
-      open={open && !native}
-      onClose={() => setShowBranchPicker(false)}
-      title={naming ? "New Branch" : "Switch Branch"}
-      icon={<GitBranch className="size-5 text-primary" />}
-    >
-      <div className="space-y-1">
-        {branches
-          .filter((b) => !b.isRemote)
-          .map((branch) => (
-            <button
-              key={branch.name}
-              disabled={switching !== null}
-              onClick={() => checkout(branch)}
-              className={cn(
-                "m-pressable flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left disabled:opacity-60",
-                branch.isHead ? "bg-secondary text-foreground" : "text-muted-foreground"
-              )}
-            >
-              <GitBranch className={cn("size-4 shrink-0", branch.isHead && "text-ai")} />
-              <span className="min-w-0 flex-1 truncate text-[15px]">{branch.name}</span>
-              {switching === branch.name && <Loader2 className="size-4 shrink-0 animate-spin" />}
-              {branch.isHead && <Check className="size-4 shrink-0 text-success" />}
-            </button>
-          ))}
-      </div>
-      <form
-        className="mt-4 flex gap-2 border-t border-border pt-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          create();
-        }}
-      >
-        <TextInput
-          className="min-w-0 flex-1"
-          placeholder="New branch name"
-          aria-label="New branch name"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          enterKeyHint="done"
-        />
-        <MButton
-          type="submit"
-          className="h-12 w-12 shrink-0 px-0"
-          aria-label="Create branch"
-          loading={creating}
-          disabled={!newName.trim()}
-          icon={<Plus className="size-5" />}
-        />
-      </form>
-    </Sheet>
-  );
-}
-
 /* ------------------------------------------------------------- history */
 
-/** What one commit changed, each file's diff a tap away. */
-function CommitSheet({ projectPath, commit, onClose }: { projectPath: string; commit: Commit | null; onClose: () => void }) {
+/** What one commit changed, each file's diff a tap away, plus commit actions. */
+function CommitSheet({
+  projectPath,
+  commit,
+  isLatest,
+  onClose,
+}: {
+  projectPath: string;
+  commit: Commit | null;
+  isLatest: boolean;
+  onClose: () => void;
+}) {
   const [files, setFiles] = useState<FileDiff[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [acting, setActing] = useState<"revert" | "undo" | null>(null);
+  const [copied, setCopied] = useState(false);
   const commitId = commit?.id;
 
   useEffect(() => {
     setFiles(null);
     setError(null);
     setOpen(new Set());
+    setActing(null);
+    setCopied(false);
     if (!commitId) return;
     let stale = false;
     useGitStore
@@ -346,14 +231,98 @@ function CommitSheet({ projectPath, commit, onClose }: { projectPath: string; co
       return next;
     });
 
+  const handleCopy = async () => {
+    if (!commit) return;
+    await copyText(commit.id);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleRevert = async () => {
+    if (!commit || acting) return;
+    const ok = await confirm(
+      "Revert Commit",
+      `Create a new commit reverting ${commit.shortId}?`,
+      "Revert",
+      true
+    );
+    if (!ok) return;
+    setActing("revert");
+    try {
+      await useGitStore.getState().revertCommit(projectPath, commit.id);
+      haptics.notify("success");
+      onClose();
+    } catch (err) {
+      showAlert("Error", errorText(err, "Failed to revert commit"));
+    } finally {
+      setActing(null);
+    }
+  };
+
+  const handleUndo = async () => {
+    if (!commit || acting) return;
+    const ok = await confirm(
+      "Undo Last Commit",
+      `Undo ${commit.shortId} and keep its changes in your working tree?`,
+      "Undo Commit",
+      true
+    );
+    if (!ok) return;
+    setActing("undo");
+    try {
+      await useGitStore.getState().undoLastCommit(projectPath);
+      haptics.notify("success");
+      onClose();
+    } catch (err) {
+      showAlert("Error", errorText(err, "Failed to undo commit"));
+    } finally {
+      setActing(null);
+    }
+  };
+
   return (
-    <Sheet open={!!commit} onClose={onClose} title={commit?.shortId ?? ""} icon={<GitCommit className="size-5 text-ai" />} full>
+    <Sheet open={!!commit} onClose={onClose} title={commit?.shortId ?? ""} icon={<GitCommit className="size-5 text-primary" />} full>
       {commit && (
         <>
-          <p className="selectable whitespace-pre-wrap break-words text-sm text-foreground">{commit.message.trim()}</p>
+          <p className="selectable whitespace-pre-wrap break-words text-[15px] font-medium text-foreground">
+            {commit.message.trim()}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {commit.author} • {when(commit.timestamp)}
           </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <MButton
+              variant="secondary"
+              size="sm"
+              icon={copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+              onClick={handleCopy}
+            >
+              {copied ? "Copied" : "Copy Hash"}
+            </MButton>
+            <MButton
+              variant="outline"
+              size="sm"
+              loading={acting === "revert"}
+              disabled={acting !== null}
+              icon={<RotateCcw className="size-3.5" />}
+              onClick={handleRevert}
+            >
+              Revert
+            </MButton>
+            {isLatest && (
+              <MButton
+                variant="outline"
+                size="sm"
+                className="border-destructive/40 text-destructive"
+                loading={acting === "undo"}
+                disabled={acting !== null}
+                icon={<Undo2 className="size-3.5" />}
+                onClick={handleUndo}
+              >
+                Undo Commit
+              </MButton>
+            )}
+          </div>
         </>
       )}
       {error ? (
@@ -365,7 +334,7 @@ function CommitSheet({ projectPath, commit, onClose }: { projectPath: string; co
       ) : files.length === 0 ? (
         <p className="mt-4 text-sm text-muted-foreground">No file changes</p>
       ) : (
-        <div className={cn(CARD, "mt-4 divide-y divide-border bg-transparent")}>
+        <div className={cn(CARD, "mt-4 divide-y divide-border/70 bg-transparent")}>
           {files.map((file) => (
             <div key={file.path}>
               <button
@@ -393,42 +362,11 @@ function CommitSheet({ projectPath, commit, onClose }: { projectPath: string; co
 }
 
 function History({ projectPath, history }: { projectPath: string; history: Commit[] }) {
-  const [viewing, setViewing] = useState<Commit | null>(null);
-  const { revertCommit, undoLastCommit } = useGitStore.getState();
-
-  const showMenu = (commit: Commit, index: number) => {
-    haptics.impact("medium");
-    const attempt = (action: () => Promise<void>, fallback: string) => async () => {
-      try {
-        await action();
-        haptics.notify("success");
-      } catch (err) {
-        showAlert("Error", errorText(err, fallback));
-      }
-    };
-    const buttons: AlertButton[] = [
-      { text: "View Changes", onPress: () => setViewing(commit) },
-      { text: "Copy Hash", onPress: () => copyText(commit.id) },
-      {
-        text: "Revert Commit",
-        style: "destructive",
-        onPress: attempt(() => revertCommit(projectPath, commit.id), "Failed to revert commit"),
-      },
-    ];
-    if (index === 0) {
-      buttons.push({
-        text: "Undo (keep changes)",
-        style: "destructive",
-        onPress: attempt(() => undoLastCommit(projectPath), "Failed to undo commit"),
-      });
-    }
-    buttons.push({ text: "Cancel", style: "cancel" });
-    showAlert(commit.shortId, truncate(commit.message.split("\n")[0], 80), buttons);
-  };
+  const [viewing, setViewing] = useState<{ commit: Commit; isLatest: boolean } | null>(null);
 
   if (history.length === 0) {
     return (
-      <div className="flex flex-col items-center py-10 text-muted-foreground">
+      <div className={cn(CARD, "flex flex-col items-center py-10 text-muted-foreground")}>
         <GitCommit className="size-8" />
         <p className="mt-4 text-sm">No commit history</p>
       </div>
@@ -436,17 +374,20 @@ function History({ projectPath, history }: { projectPath: string; history: Commi
   }
   return (
     <>
-      <div className={cn(CARD, "divide-y divide-border")}>
+      <div className={cn(CARD, "divide-y divide-border/70")}>
         {history.map((commit, index) => (
           <button
             key={commit.id}
-            className="m-pressable flex min-h-11 w-full items-start gap-3 px-3 py-2.5 text-left"
-            onClick={() => showMenu(commit, index)}
+            className="m-pressable flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left"
+            onClick={() => {
+              haptics.selection();
+              setViewing({ commit, isLatest: index === 0 });
+            }}
           >
-            <GitCommit className="mt-0.5 size-4 shrink-0 text-ai" />
+            <GitCommit className="size-4 shrink-0 text-primary" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-foreground">{commit.message.split("\n")[0]}</span>
-              <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                 <span style={mono}>{commit.shortId}</span>
                 <span>•</span>
                 <span>{commit.author}</span>
@@ -454,10 +395,16 @@ function History({ projectPath, history }: { projectPath: string; history: Commi
                 <span>{when(commit.timestamp)}</span>
               </span>
             </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
           </button>
         ))}
       </div>
-      <CommitSheet projectPath={projectPath} commit={viewing} onClose={() => setViewing(null)} />
+      <CommitSheet
+        projectPath={projectPath}
+        commit={viewing?.commit ?? null}
+        isLatest={viewing?.isLatest ?? false}
+        onClose={() => setViewing(null)}
+      />
     </>
   );
 }
@@ -466,34 +413,61 @@ function History({ projectPath, history }: { projectPath: string; history: Commi
 
 function Stashes({ projectPath, stashes }: { projectPath: string; stashes: Stash[] }) {
   const { stashPop, stashDrop } = useGitStore.getState();
+  const [selectedStash, setSelectedStash] = useState<Stash | null>(null);
+
+  const pop = async (stash: Stash) => {
+    try {
+      await stashPop(projectPath, stash.index);
+      haptics.notify("success");
+    } catch (err) {
+      showAlert("Error", errorText(err, "Failed to pop stash"));
+    }
+  };
+
+  const drop = async (stash: Stash) => {
+    try {
+      await stashDrop(projectPath, stash.index);
+      haptics.notify("warning");
+    } catch (err) {
+      showAlert("Error", errorText(err, "Failed to drop stash"));
+    }
+  };
+
+  const useNative = nativeSheets();
+  useNativeSheet(
+    "stash-actions",
+    !!selectedStash && useNative,
+    selectedStash
+      ? [
+          { id: "header", kind: "header", label: stashTitle(selectedStash), detail: `On ${selectedStash.branch}`, sfSymbol: "archivebox.fill" },
+          { id: "pop", label: "Pop Stash", detail: "Apply changes and remove stash", sfSymbol: "arrow.uturn.backward" },
+          { id: "drop", label: "Drop Stash", sfSymbol: "trash", destructive: true },
+        ]
+      : [],
+    {
+      onClose: () => setSelectedStash(null),
+      onRow: (rowId) => {
+        const target = selectedStash;
+        setSelectedStash(null);
+        if (!target) return;
+        if (rowId === "pop") pop(target);
+        else if (rowId === "drop") drop(target);
+      },
+    },
+    primaryHex()
+  );
+
   if (stashes.length === 0) return null;
 
-  const showMenu = (stash: Stash) => {
-    haptics.impact("medium");
+  const openMenu = (stash: Stash) => {
+    haptics.impact("light");
+    if (useNative) {
+      setSelectedStash(stash);
+      return;
+    }
     showAlert(stashTitle(stash), `On ${stash.branch}`, [
-      {
-        text: "Pop (apply & remove)",
-        onPress: async () => {
-          try {
-            await stashPop(projectPath, stash.index);
-            haptics.notify("success");
-          } catch (err) {
-            showAlert("Error", errorText(err, "Failed to pop stash"));
-          }
-        },
-      },
-      {
-        text: "Drop",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await stashDrop(projectPath, stash.index);
-            haptics.notify("warning");
-          } catch (err) {
-            showAlert("Error", errorText(err, "Failed to drop stash"));
-          }
-        },
-      },
+      { text: "Pop (apply & remove)", onPress: () => pop(stash) },
+      { text: "Drop", style: "destructive", onPress: () => drop(stash) },
       { text: "Cancel", style: "cancel" },
     ]);
   };
@@ -501,19 +475,19 @@ function Stashes({ projectPath, stashes }: { projectPath: string; stashes: Stash
   return (
     <section>
       <SectionLabel className="mb-2">Stashes ({stashes.length})</SectionLabel>
-      <div className={cn(CARD, "divide-y divide-border")}>
+      <div className={cn(CARD, "divide-y divide-border/70")}>
         {stashes.map((stash) => (
           <button
             key={stash.index}
-            className="m-pressable flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left"
-            onClick={() => showMenu(stash)}
+            className="m-pressable flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left"
+            onClick={() => openMenu(stash)}
           >
             <Archive className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm text-foreground">{stashTitle(stash)}</span>
               <span className="mt-0.5 block truncate text-xs text-muted-foreground">{stash.branch}</span>
             </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
           </button>
         ))}
       </div>
@@ -528,10 +502,13 @@ function Segment({ active, onClick, children }: { active: boolean; onClick: () =
     <button
       role="tab"
       aria-selected={active}
-      onClick={onClick}
+      onClick={() => {
+        haptics.selection();
+        onClick();
+      }}
       className={cn(
-        "m-pressable h-9 rounded-lg px-4 text-sm font-medium",
-        active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
+        "m-pressable flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-colors",
+        active ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
       )}
     >
       {children}
@@ -542,7 +519,6 @@ function Segment({ active, onClick, children }: { active: boolean; onClick: () =
 function GitPanel({ projectPath }: { projectPath: string }) {
   const gitStatus = useGitStore((s) => s.status);
   const diffs = useGitStore((s) => s.diffs);
-  const branches = useGitStore((s) => s.branches);
   const history = useGitStore((s) => s.history);
   const stashes = useGitStore((s) => s.stashes);
   const loading = useGitStore((s) => s.loading);
@@ -561,6 +537,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [activePath, setActivePath] = useState<string | null>(null);
+  const [fileMenuTarget, setFileMenuTarget] = useState<ChangedFile | null>(null);
 
   const files = useMemo(() => listChangedFiles(gitStatus, diffs), [gitStatus, diffs]);
   const selected = useMemo(() => files.filter((f) => !excluded.has(f.path)), [files, excluded]);
@@ -623,8 +600,8 @@ function GitPanel({ projectPath }: { projectPath: string }) {
     generate(false);
   };
 
-  // Draft a message when changes first appear, as the old app did, but only
-  // while this tab is showing and never over something already typed.
+  // Draft a message when changes first appear, but only while this tab is showing
+  // and never over something already typed.
   const diffsHash = selectedDiffs.map((d) => d.path + d.status).sort().join("\n");
   useEffect(() => {
     if (!hasChanges) {
@@ -753,8 +730,36 @@ function GitPanel({ projectPath }: { projectPath: string }) {
       ]
     );
 
+  const useNativeFileSheet = nativeSheets();
+  useNativeSheet(
+    "file-actions",
+    !!fileMenuTarget && useNativeFileSheet,
+    fileMenuTarget
+      ? [
+          { id: "header", kind: "header", label: baseName(fileMenuTarget.path), detail: fileMenuTarget.path, sfSymbol: "doc.text" },
+          { id: "copy", label: "Copy Path", sfSymbol: "doc.on.doc" },
+          { id: "discard", label: "Discard Changes", sfSymbol: "trash", destructive: true },
+        ]
+      : [],
+    {
+      onClose: () => setFileMenuTarget(null),
+      onRow: (rowId) => {
+        const target = fileMenuTarget;
+        setFileMenuTarget(null);
+        if (!target) return;
+        if (rowId === "copy") copyText(target.path);
+        else if (rowId === "discard") handleDiscard(target);
+      },
+    },
+    primaryHex()
+  );
+
   const showFileMenu = (file: ChangedFile) => {
-    haptics.impact("medium");
+    haptics.impact("light");
+    if (useNativeFileSheet) {
+      setFileMenuTarget(file);
+      return;
+    }
     showAlert(file.path, undefined, [
       { text: "Copy Path", onPress: () => copyText(file.path) },
       { text: "Discard", style: "destructive", onPress: () => handleDiscard(file) },
@@ -820,7 +825,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
           {allSelected ? "Deselect All" : "Select All"}
         </button>
       </div>
-      <div className={cn(CARD, "divide-y divide-border")}>
+      <div className={cn(CARD, "divide-y divide-border/70")}>
         {files.map((file) => (
           <FileRow
             key={file.path}
@@ -837,9 +842,11 @@ function GitPanel({ projectPath }: { projectPath: string }) {
     </section>
   ) : gitStatus ? (
     <div className={cn(CARD, "flex flex-col items-center px-4 py-8 text-center")}>
-      <Check className="size-12 text-success" />
-      <p className="mt-4 font-medium text-foreground">Working tree clean</p>
-      <p className="mt-2 text-sm text-muted-foreground">No uncommitted changes</p>
+      <div className="flex size-12 items-center justify-center rounded-full bg-success-soft text-success">
+        <Check className="size-6" strokeWidth={2.5} />
+      </div>
+      <p className="mt-3.5 font-semibold text-foreground">Working tree clean</p>
+      <p className="mt-1 text-sm text-muted-foreground">No uncommitted changes</p>
     </div>
   ) : loading ? (
     <div className="flex justify-center py-12 text-muted-foreground">
@@ -904,65 +911,76 @@ function GitPanel({ projectPath }: { projectPath: string }) {
 
   const stashList = <Stashes projectPath={projectPath} stashes={stashes} />;
 
+  const sideBySide = wide && tab === "changes" && hasChanges;
+
   const toolbar = (
-    <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
-      <div role="tablist" className="flex rounded-xl bg-muted p-0.5">
-        <Segment active={tab === "changes"} onClick={() => setTab("changes")}>Changes</Segment>
-        <Segment active={tab === "history"} onClick={() => setTab("history")}>History</Segment>
-      </div>
-      {nativeChrome ? (
-        // The actions are in the bar's menu; this only says when one is running.
-        busy && busy !== "commit" ? (
-          <div className="flex items-center gap-2 pr-2 text-sm text-muted-foreground" role="status">
-            <Loader2 className="size-4 animate-spin" />
-            {{ pull: "Pulling...", push: "Pushing...", stash: "Stashing...", refresh: "Refreshing..." }[busy]}
-          </div>
-        ) : null
-      ) : (
-        <div className="flex items-center text-muted-foreground">
-          {hasChanges && (
+    <div className={cn("shrink-0 px-3 py-2", !sideBySide && "m-content")}>
+      <div className="flex items-center justify-between gap-2">
+        <div role="tablist" className="inline-flex rounded-xl bg-muted p-0.5">
+          <Segment active={tab === "changes"} onClick={() => setTab("changes")}>
+            Changes
+            {files.length > 0 && (
+              <span className="rounded-full bg-primary/15 px-1.5 text-[11px] font-semibold text-primary">
+                {files.length}
+              </span>
+            )}
+          </Segment>
+          <Segment active={tab === "history"} onClick={() => setTab("history")}>History</Segment>
+        </div>
+        {nativeChrome ? (
+          // The actions are in the bar's menu; this only says when one is running.
+          busy && busy !== "commit" ? (
+            <div className="flex items-center gap-2 pr-2 text-sm text-muted-foreground" role="status">
+              <Loader2 className="size-4 animate-spin" />
+              {{ pull: "Pulling...", push: "Pushing...", stash: "Stashing...", refresh: "Refreshing..." }[busy]}
+            </div>
+          ) : null
+        ) : (
+          <div className="flex items-center text-muted-foreground">
+            {hasChanges && (
+              <IconButton
+                icon={busy === "stash" ? Spinner : Archive}
+                label="Stash changes"
+                className="text-muted-foreground"
+                disabled={loading}
+                onClick={handleStash}
+              />
+            )}
             <IconButton
-              icon={busy === "stash" ? Spinner : Archive}
-              label="Stash changes"
+              icon={busy === "pull" ? Spinner : ArrowDown}
+              label="Pull"
               className="text-muted-foreground"
               disabled={loading}
-              onClick={handleStash}
+              onClick={handlePull}
             />
-          )}
-          <IconButton
-            icon={busy === "pull" ? Spinner : ArrowDown}
-            label="Pull"
-            className="text-muted-foreground"
-            disabled={loading}
-            onClick={handlePull}
-          />
-          <IconButton
-            icon={busy === "push" ? Spinner : ArrowUp}
-            label="Push"
-            className="text-muted-foreground"
-            disabled={loading}
-            onClick={handlePush}
-          />
-          <IconButton
-            icon={busy === "refresh" || (loading && !busy) ? Spinner : RefreshCw}
-            label="Refresh"
-            className="text-muted-foreground"
-            disabled={loading}
-            onClick={handleRefresh}
-          />
-        </div>
-      )}
+            <IconButton
+              icon={busy === "push" ? Spinner : ArrowUp}
+              label="Push"
+              className="text-muted-foreground"
+              disabled={loading}
+              onClick={handlePush}
+            />
+            <IconButton
+              icon={busy === "refresh" || (loading && !busy) ? Spinner : RefreshCw}
+              label="Refresh"
+              className="text-muted-foreground"
+              disabled={loading}
+              onClick={handleRefresh}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 
   const errorBanner = error && (
-    <div className="mx-3 mb-2 flex shrink-0 items-start gap-2 rounded-xl border border-destructive bg-destructive-soft px-3 py-2.5 text-destructive">
-      <AlertCircle className="mt-0.5 size-4 shrink-0" />
-      <p className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">{error}</p>
+    <div className={cn("mb-2 shrink-0 px-3", !sideBySide && "m-content")}>
+      <div className="flex items-start gap-2 rounded-xl border border-destructive bg-destructive-soft px-3 py-2.5 text-destructive">
+        <AlertCircle className="mt-0.5 size-4 shrink-0" />
+        <p className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">{error}</p>
+      </div>
     </div>
   );
-
-  const sideBySide = wide && tab === "changes" && hasChanges;
 
   return (
     <>
@@ -1014,7 +1032,6 @@ function GitPanel({ projectPath }: { projectPath: string }) {
           </div>
         </RefreshScroll>
       )}
-      <BranchPicker projectPath={projectPath} branches={branches} />
     </>
   );
 }
@@ -1027,13 +1044,6 @@ export default function GitScreen() {
   const status = useConnectionStore((s) => s.status);
   const project = useConnectionStore((s) => s.activeProject);
   const ready = status === "connected" && !!project;
-
-  // The branch button is in the bar even when this screen can't work; don't
-  // let a tap from then open the picker later.
-  const pickerRequested = useGitStore((s) => s.showBranchPicker);
-  useEffect(() => {
-    if (!ready && pickerRequested) useGitStore.getState().setShowBranchPicker(false);
-  }, [ready, pickerRequested]);
 
   return (
     <>

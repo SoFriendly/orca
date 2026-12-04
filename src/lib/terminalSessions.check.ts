@@ -18,3 +18,10 @@ assert.ok(belongsToProject(legacy, nested, projects));
 assert.ok(!belongsToProject(legacy, project, projects));
 assert.ok(belongsToProject({ ...legacy, projectId: project.id }, project, projects));
 assert.ok(!belongsToProject({ ...legacy, projectId: project.id }, nested, projects));
+
+// Projects sharing the same folder path (e.g. a multi-folder workspace) must not cancel each other out.
+const standalone = { id: "chell", path: "/work/chell", folders: [{ path: "/work/chell" }] };
+const workspace = { id: "prox", path: "/work/prox", folders: [{ path: "/work/prox" }, { path: "/work/chell" }] };
+const chellSession = { ...session, cwd: "/work/chell" };
+assert.ok(belongsToProject(chellSession, standalone, [standalone, workspace]));
+assert.ok(belongsToProject(chellSession, workspace, [standalone, workspace]));

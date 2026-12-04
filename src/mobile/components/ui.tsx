@@ -231,18 +231,26 @@ export function Sheet({
         aria-label={title}
         className={cn(
           "m-sheet-panel m-material relative flex w-full flex-col text-card-foreground shadow-2xl",
-          "rounded-t-[1.75rem] sm:max-w-xl sm:rounded-[1.75rem]",
-          full ? "m-sheet-large sm:h-[min(88%,52rem)]" : "max-h-[92%]"
+          "rounded-t-[1.75rem] sm:rounded-[1.75rem]",
+          full ? "m-sheet-large sm:h-[min(88%,52rem)] sm:max-w-2xl md:max-w-3xl" : "max-h-[92%] sm:max-w-xl"
         )}
       >
         <div className="shrink-0 touch-none" {...dragHandlers}>
-          <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-foreground/25" aria-hidden />
-          <div className="flex items-center justify-between gap-2 pb-1 pl-5 pr-2 pt-0.5">
+          <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-foreground/25 sm:hidden" aria-hidden />
+          <div className="flex items-center justify-between gap-2 pb-2 pl-5 pr-3 pt-2 sm:pt-4">
             <div className="flex min-w-0 items-center gap-2">
               {icon}
               <h2 className="truncate text-lg font-semibold">{title}</h2>
             </div>
-            <IconButton icon={X} label="Close" onClick={onClose} className="text-muted-foreground" disabled={!dismissable} />
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={onClose}
+              disabled={!dismissable}
+              className="m-pressable inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground disabled:opacity-40"
+            >
+              <X className="size-4" strokeWidth={2.5} />
+            </button>
           </div>
         </div>
         <div
@@ -289,7 +297,8 @@ export function DialogHost() {
             <button
               key={i}
               className={cn(
-                "m-pressable h-11 flex-1 text-[16px]",
+                "m-pressable text-[16px]",
+                stacked ? "min-h-11 w-full px-4 py-2.5" : "h-11 flex-1",
                 button.style === "destructive" ? "text-destructive" : "text-primary",
                 button.style !== "cancel" && "font-semibold"
               )}

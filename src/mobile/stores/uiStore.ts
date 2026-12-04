@@ -1,7 +1,11 @@
 import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import { belongsToProject, type TerminalSession } from "@/lib/terminalSessions";
+import type { DesktopProject } from "./connectionStore";
 
 export type TabId = "projects" | "git" | "assistant" | "terminal";
-export type SheetId = "connect" | "settings";
+export type ProjectTabId = Exclude<TabId, "projects">;
+export type DefaultProjectTab = "last" | ProjectTabId;
 
 interface DialogButton {
   text: string;
@@ -30,33 +34,96 @@ interface UiStore {
   shift: boolean;
   toggleModifier: (key: "ctrl" | "shift") => void;
   tab: TabId;
+  /** What tab opens when picking a project from Projects: "last" remembers per-project & last used. */
+  defaultProjectTab: DefaultProjectTab;
+  lastProjectTab: ProjectTabId;
+  perProjectTab: Record<string, ProjectTabId>;
+  showProjectSwitcher: boolean;
   screenMenu: ScreenMenu | null;
   setScreenMenu: (menu: ScreenMenu | null) => void;
   sheet: SheetId | null;
   dialogs: DialogRequest[];
-  setTab: (tab: TabId) => void;
+  setTab: (tab: TabId, projectId?: string | null) => void;
+  setDefaultProjectTab: (pref: DefaultProjectTab) => void;
+  setShowProjectSwitcher: (show: boolean) => void;
+  forgetProjectTab: (projectId: string) => void;
   openSheet: (sheet: SheetId) => void;
   closeSheet: () => void;
   dismissDialog: (id: number) => void;
 }
 
+export type SheetId = "connect" | "settings";
+
 let nextDialog = 1;
 
-export const useUiStore = create<UiStore>((set) => ({
-  keyboardOpen: false,
-  ctrl: false,
-  shift: false,
-  toggleModifier: (key) => set((state) => ({ [key]: !state[key] })),
-  tab: "projects",
-  sheet: null,
-  dialogs: [],
-  screenMenu: null,
-  setScreenMenu: (screenMenu) => set({ screenMenu }),
-  setTab: (tab) => set({ tab }),
-  openSheet: (sheet) => set({ sheet }),
-  closeSheet: () => set({ sheet: null }),
-  dismissDialog: (id) => set((state) => ({ dialogs: state.dialogs.filter((d) => d.id !== id) })),
-}));
+export const useUiStore = create<UiStore>()(
+  persist(
+    (set) => ({
+      keyboardOpen: false,
+      ctrl: false,
+      shift: false,
+      toggleModifier: (key) => set((state) => ({ [key]: !state[key] })),
+      tab: "projects",
+      defaultProjectTab: "last",
+      lastProjectTab: "git",
+      perProjectTab: {},
+      showProjectSwitcher: false,
+      sheet: null,
+      dialogs: [],
+      screenMenu: null,
+      setScreenMenu: (screenMenu) => set({ screenMenu }),
+      setTab: (tab, projectId) =>
+        set((state) => {
+          if (tab === "projects") return { tab };
+          return {
+            tab,
+            lastProjectTab: tab,
+            ...(projectId ? { perProjectTab: { ...state.perProjectTab, [projectId]: tab } } : {}),
+          };
+        }),
+      setDefaultProjectTab: (defaultProjectTab) => set({ defaultProjectTab }),
+      setShowProjectSwitcher: (showProjectSwitcher) => set({ showProjectSwitcher }),
+      forgetProjectTab: (projectId) =>
+        set((state) => {
+          if (!(projectId in state.perProjectTab)) return state;
+          const { [projectId]: _drop, ...perProjectTab } = state.perProjectTab;
+          return { perProjectTab };
+        }),
+      openSheet: (sheet) => set({ sheet }),
+      closeSheet: () => set({ sheet: null }),
+      dismissDialog: (id) => set((state) => ({ dialogs: state.dialogs.filter((d) => d.id !== id) })),
+    }),
+    {
+      name: "orca-mobile-ui",
+      partialize: (state) => ({
+        tab: state.tab,
+        defaultProjectTab: state.defaultProjectTab,
+        lastProjectTab: state.lastProjectTab,
+        perProjectTab: state.perProjectTab,
+      }),
+    }
+  )
+);
+
+/**
+ * Pick the best tab when opening a project from Projects:
+ * - Respect an explicit Default Tab preference if set.
+ * - Otherwise ("last"): restore that project's own last tab, or jump straight to a
+ *   running assistant/shell in that project, or fall back to the last project tab used.
+ */
+export function resolveProjectTab(
+  project: DesktopProject,
+  remoteTerminals: TerminalSession[],
+  allProjects: DesktopProject[]
+): ProjectTabId {
+  const { defaultProjectTab, perProjectTab, lastProjectTab } = useUiStore.getState();
+  if (defaultProjectTab !== "last") return defaultProjectTab;
+  if (perProjectTab[project.id]) return perProjectTab[project.id];
+  const projectTerms = remoteTerminals.filter((t) => belongsToProject(t, project, allProjects));
+  if (projectTerms.some((t) => t.type === "assistant")) return "assistant";
+  if (projectTerms.some((t) => t.type === "shell")) return "terminal";
+  return lastProjectTab;
+}
 
 /**
  * An alert or confirmation, in the app's own style. Same shape as React

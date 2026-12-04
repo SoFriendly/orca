@@ -1,33 +1,33 @@
 /* The phone app. Loaded only there (see main.tsx); desktop never sees these rules. */
 
 @layer base {
-  /* The phone's own palettes, as the old Orca Portal app had them. Light is :root. */
+  /* The phone's own palettes. Light uses an iOS grouped surface with Orca's purple tint. */
   html.orca-mobile {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --background: 240 14% 96%;
+    --foreground: 222.2 47.4% 11.2%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 222.2 47.4% 11.2%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
+    --popover-foreground: 222.2 47.4% 11.2%;
+    --primary: 252 56% 52%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 12% 92%;
     --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
+    --muted: 240 10% 91%;
+    --muted-foreground: 220 9% 46%;
+    --accent: 252 56% 52% / 0.1;
     --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.625rem;
-    --success: 142 76% 36%;
-    --warning: 41 96% 40%;
-    --info: 217 91% 60%;
-    --ai: 262 83% 58%;
-    --terminal: 142 76% 36%;
+    --destructive: 0 84.2% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 10% 88%;
+    --input: 240 10% 86%;
+    --ring: 252 56% 52%;
+    --radius: 0.75rem;
+    --success: 142 72% 35%;
+    --warning: 38 92% 45%;
+    --info: 217 91% 55%;
+    --ai: 262 83% 56%;
+    --terminal: 142 72% 35%;
   }
 
   /* Orca Purple */
@@ -204,18 +204,12 @@ html.orca-mobile.native-adaptive.native-rail.keyboard-open {
   padding-bottom: var(--m-bottom-inset);
 }
 
-/* A screen's own bar content (project and branch), centred over the content
-   whatever shape the device is in. On a regular iPhone UIKit's buttons float at
-   the two top corners of the page, level with this row, so it also keeps clear
-   of them; on iPhone Duo they are in the side rail and need no room here. */
+/* A screen's own bar content (project and branch), centred cleanly over the
+   content whatever shape the device is in. Body already pads below UIKit's top
+   navigation bar (or beside iPhone Duo's rail), so no asymmetric button
+   clearance is needed here. */
 html.orca-mobile.native-chrome .m-native-bar {
   justify-content: center;
-}
-html.orca-mobile.native-adaptive:not(.native-rail) .m-native-bar {
-  /* Each side clears its own buttons. With more on one side the title sits a
-     little off centre, which beats cutting a branch name short on a phone. */
-  padding-left: calc(var(--native-bar-leading, 1) * 3.25rem + 0.75rem);
-  padding-right: calc(var(--native-bar-trailing, 1) * 3.25rem + 0.75rem);
 }
 
 /* Wide layouts: an unfolded iPhone Duo, a tablet, a phone on its side. */
