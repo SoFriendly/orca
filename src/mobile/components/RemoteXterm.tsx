@@ -1,15 +1,15 @@
 // A terminal running on the desktop, drawn here with xterm.js.
+import { createPortal } from "react-dom";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, KeyboardOff } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 import { cn } from "@/lib/utils";
 import { hslToHex } from "@/lib/colorUtils";
-import { haptics } from "../lib/platform";
+import { haptics, keyTap } from "../lib/platform";
 import { useTerminalStore } from "../stores/terminalStore";
 import { useThemeStore, type ResolvedTheme } from "../stores/themeStore";
 
@@ -75,20 +75,161 @@ interface Props {
 }
 
 const KEYS: { label: string; data: string; aria?: string }[] = [
-  { label: "esc", data: "\x1b" },
-  { label: "tab", data: "\t" },
+  { label: "esc", data: "\x1b", aria: "Escape" },
+  { label: "tab", data: "\t", aria: "Tab" },
   { label: "^C", data: "\x03", aria: "Control C" },
   { label: "/", data: "/" },
   { label: "|", data: "|" },
   { label: "~", data: "~" },
   { label: "-", data: "-" },
 ];
-const ARROWS = [
-  { icon: ChevronUp, data: "\x1b[A", aria: "Up" },
-  { icon: ChevronDown, data: "\x1b[B", aria: "Down" },
-  { icon: ChevronLeft, data: "\x1b[D", aria: "Left" },
-  { icon: ChevronRight, data: "\x1b[C", aria: "Right" },
-];
+
+/** What Shift makes of the keys that aren't letters. */
+const SHIFTED: Record<string, string> = {
+  "\t": "\x1b[Z",
+  "\r": "\n",
+  "\x1b[A": "\x1b[1;2A",
+  "\x1b[B": "\x1b[1;2B",
+  "\x1b[C": "\x1b[1;2C",
+  "\x1b[D": "\x1b[1;2D",
+};
+
+type Direction = "up" | "down" | "left" | "right";
+const ARROW: Record<Direction, string> = {
+  up: "\x1b[A",
+  down: "\x1b[B",
+  left: "\x1b[D",
+  right: "\x1b[C",
+};
+/** How far the thumb must travel from where it landed before it counts as a flick. */
+const FLICK = 14;
+/** Holding a direction repeats it, like a held key. */
+const REPEAT_DELAY = 380;
+const REPEAT_EVERY = 70;
+
+/** Diameter of the dial that opens under the thumb while the stick is held. */
+const DIAL = 104;
+/** Where each direction's quarter of the dial starts, for a conic gradient (0 is up, clockwise). */
+const WEDGE_FROM: Record<Direction, number> = { up: -45, right: 45, down: 135, left: 225 };
+const DIRECTIONS: Direction[] = ["up", "right", "down", "left"];
+
+/**
+ * The four arrow keys as one control. Press it and it opens into a dial under
+ * the thumb; lean in a direction and that quarter lights up and the arrow is
+ * sent, repeating while held. Slide to another quarter without lifting.
+ */
+function ArrowStick({ onArrow }: { onArrow: (data: string) => void }) {
+  const origin = useRef<{ x: number; y: number } | null>(null);
+  const direction = useRef<Direction | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [leaning, setLeaning] = useState<Direction | null>(null);
+  /** Centre of the open dial, in the body's coordinates; null while closed. */
+  const [dial, setDial] = useState<{ x: number; y: number } | null>(null);
+
+  const stop = () => {
+    clearTimeout(timer.current);
+    origin.current = null;
+    direction.current = null;
+    setLeaning(null);
+    setDial(null);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const lean = (next: Direction | null) => {
+    if (next === direction.current) return;
+    clearTimeout(timer.current);
+    direction.current = next;
+    setLeaning(next);
+    if (!next) return;
+    const fire = () => {
+      haptics.selection();
+      onArrow(ARROW[next]);
+    };
+    fire();
+    const repeat = () => {
+      fire();
+      timer.current = setTimeout(repeat, REPEAT_EVERY);
+    };
+    timer.current = setTimeout(repeat, REPEAT_DELAY);
+  };
+
+  return (
+    <>
+      <button
+        aria-label="Arrow keys: press and lean up, down, left or right"
+        className="relative flex size-10 shrink-0 touch-none items-center justify-center rounded-full text-foreground"
+        style={{ opacity: dial ? 0 : 1 }}
+        onPointerDown={(e) => {
+          // Don't take focus from the terminal, or the keyboard drops.
+          e.preventDefault();
+          origin.current = { x: e.clientX, y: e.clientY };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          // Open the dial over the button, kept whole inside the screen (the
+          // keyboard is right below).
+          const button = e.currentTarget.getBoundingClientRect();
+          const body = document.body.getBoundingClientRect();
+          const half = DIAL / 2 + 4;
+          const clamp = (v: number, max: number) => Math.min(Math.max(v, half), max - half);
+          setDial({
+            x: clamp(button.left + button.width / 2 - body.left, body.width),
+            y: clamp(button.top + button.height / 2 - body.top, body.height),
+          });
+          haptics.impact("light");
+        }}
+        onPointerMove={(e) => {
+          if (!origin.current) return;
+          const dx = e.clientX - origin.current.x;
+          const dy = e.clientY - origin.current.y;
+          if (Math.hypot(dx, dy) < FLICK) return lean(null);
+          lean(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up");
+        }}
+        onPointerUp={stop}
+        onPointerCancel={stop}
+        // See keyTap: without these the keyboard drops when the finger lifts.
+        onTouchEnd={(e) => e.cancelable && e.preventDefault()}
+        onMouseDown={(e) => e.preventDefault()}
+      >
+        <svg viewBox="0 0 28 28" className="size-7" fill="none" aria-hidden>
+          <circle cx="14" cy="14" r="12.25" stroke="currentColor" strokeWidth="1.5" opacity="0.9" />
+          <g fill="currentColor">
+            <path d="M14 3.6l2.6 3.3h-5.2z" opacity="0.75" />
+            <path d="M14 24.4l-2.6-3.3h5.2z" opacity="0.75" />
+            <path d="M3.6 14l3.3-2.6v5.2z" opacity="0.75" />
+            <path d="M24.4 14l-3.3 2.6v-5.2z" opacity="0.75" />
+            <circle cx="14" cy="14" r="4.4" />
+          </g>
+        </svg>
+      </button>
+      {dial &&
+        createPortal(
+          <div
+            aria-hidden
+            className="m-dial pointer-events-none absolute z-40"
+            style={{ left: dial.x - DIAL / 2, top: dial.y - DIAL / 2, width: DIAL, height: DIAL }}
+          >
+            {leaning && (
+              <div
+                className="absolute inset-0 rounded-full"
+                style={{
+                  background: `conic-gradient(from ${WEDGE_FROM[leaning]}deg, hsl(var(--info)) 0deg 90deg, transparent 90deg)`,
+                }}
+              />
+            )}
+            {DIRECTIONS.map((d, i) => (
+              <div key={d} className="absolute inset-0" style={{ transform: `rotate(${i * 90}deg)` }}>
+                <div
+                  className="m-dial-arrow"
+                  style={{ opacity: leaning === d ? 1 : 0.28, borderBottomColor: leaning === d ? "#0b0b0f" : "currentColor" }}
+                />
+              </div>
+            ))}
+            <div className="m-dial-knob" />
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
 
 const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   { terminalId, className, fontSize = 13, keyBar = true },
@@ -103,16 +244,30 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   const light = useThemeStore((s) => s.light);
   const customTheme = useThemeStore((s) => s.customTheme);
 
+  const shiftRef = useRef(false);
+  const [shift, setShift] = useState(false);
+  const setShiftHeld = (held: boolean) => {
+    shiftRef.current = held;
+    setShift(held);
+  };
   const setCtrlHeld = (held: boolean) => {
     ctrlRef.current = held;
     setCtrl(held);
   };
 
-  // With Ctrl held, a letter becomes its control code (a -> ^A ... z -> ^Z).
+  // The modifiers are sticky: tap one, and it applies to the next key only.
+  // Ctrl turns a letter into its control code (a -> ^A ... z -> ^Z). Shift
+  // sends what a keyboard's Shift would with that key: Shift+Tab (which Claude
+  // Code and others use to cycle modes), Shift+arrows, a new line for Return,
+  // or the capital letter.
   const transmit = (data: string) => {
     let out = data;
-    if (ctrlRef.current && data.length === 1) {
-      const code = data.toUpperCase().charCodeAt(0);
+    if (shiftRef.current) {
+      out = SHIFTED[data] ?? (data.length === 1 ? data.toUpperCase() : data);
+      setShiftHeld(false);
+    }
+    if (ctrlRef.current && out.length === 1) {
+      const code = out.toUpperCase().charCodeAt(0);
       if (code >= 64 && code <= 95) out = String.fromCharCode(code - 64);
       setCtrlHeld(false);
     }
@@ -208,8 +363,6 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     return () => cancelAnimationFrame(id);
   }, [theme, light, customTheme]);
 
-  // Buttons must not take focus from the terminal, or the keyboard drops.
-  const keepFocus = (e: React.PointerEvent | React.MouseEvent) => e.preventDefault();
   const press = (data: string) => {
     haptics.selection();
     transmit(data);
@@ -234,55 +387,65 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
         }}
       />
       {keyBar && (
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-border bg-card px-1.5 py-1 scrollbar-none">
-          <button
-            onPointerDown={keepFocus}
-            onClick={() => {
-              haptics.selection();
-              setCtrlHeld(!ctrlRef.current);
-            }}
-            aria-pressed={ctrl}
-            className={cn(
-              "m-pressable h-9 min-w-11 shrink-0 rounded-lg px-2.5 font-mono text-[13px]",
-              ctrl ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"
-            )}
-          >
-            ctrl
-          </button>
-          {KEYS.map((key) => (
+        // Three glass capsules: the sticky modifiers, the keys a phone keyboard
+        // buries (this one scrolls sideways and fades out at its ends), and
+        // the arrow stick with hide-keyboard.
+        <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
+          <div className="m-capsule shrink-0">
             <button
-              key={key.label}
-              onPointerDown={keepFocus}
-              onClick={() => press(key.data)}
-              aria-label={key.aria ?? key.label}
-              className="m-pressable h-9 min-w-9 shrink-0 rounded-lg bg-muted px-2.5 font-mono text-[13px] text-foreground"
+              {...keyTap(() => {
+                haptics.selection();
+                setCtrlHeld(!ctrlRef.current);
+              })}
+              aria-pressed={ctrl}
+              className={cn("m-capsule-key", ctrl && "m-capsule-key-on")}
             >
-              {key.label}
+              ctrl
             </button>
-          ))}
-          {ARROWS.map(({ icon: Icon, data, aria }) => (
             <button
-              key={aria}
-              onPointerDown={keepFocus}
-              onClick={() => press(data)}
-              aria-label={aria}
-              className="m-pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground"
+              {...keyTap(() => {
+                haptics.selection();
+                setShiftHeld(!shiftRef.current);
+              })}
+              aria-pressed={shift}
+              className={cn("m-capsule-key", shift && "m-capsule-key-on")}
             >
-              <Icon className="size-4" />
+              shift
             </button>
-          ))}
-          <div className="flex-1" />
-          <button
-            onClick={() => {
-              // Whatever holds the keyboard: this terminal, or a field beside it.
-              termRef.current?.blur();
-              (document.activeElement as HTMLElement | null)?.blur?.();
-            }}
-            aria-label="Hide keyboard"
-            className="m-pressable flex h-9 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground"
-          >
-            <KeyboardOff className="size-[18px]" />
-          </button>
+          </div>
+          <div className="m-capsule min-w-0 flex-1 overflow-hidden">
+            <div className="m-capsule-scroll scrollbar-none">
+            {KEYS.map((key) => (
+              <button
+                key={key.label}
+                {...keyTap(() => press(key.data))}
+                aria-label={key.aria ?? key.label}
+                className="m-capsule-key"
+              >
+                {key.label}
+              </button>
+            ))}
+            </div>
+          </div>
+          <div className="m-capsule shrink-0">
+            <ArrowStick onArrow={transmit} />
+            <button
+              onClick={() => {
+                // Whatever holds the keyboard: this terminal, or a field beside it.
+                termRef.current?.blur();
+                (document.activeElement as HTMLElement | null)?.blur?.();
+              }}
+              aria-label="Hide keyboard"
+              className="m-capsule-key"
+            >
+              {/* Drawn to the arrow stick's size, so the two read as a pair. */}
+              <svg viewBox="0 0 28 28" className="size-7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <rect x="3" y="4.5" width="22" height="13.5" rx="3" />
+                <path d="M7.5 9h.01M11.8 9h.01M16.1 9h.01M20.4 9h.01M7.5 13.3h.01M20.4 13.3h.01M11.5 13.3h5" />
+                <path d="M10.5 22l3.5 2.6 3.5-2.6" />
+              </svg>
+            </button>
+          </div>
         </div>
       )}
     </div>

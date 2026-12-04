@@ -75,7 +75,16 @@ export function RefreshScroll({
       </div>
       <div className={cn("m-scroll", className)} style={style} onScroll={onScroll} onTouchEnd={onRelease}>
         {/* A hair taller than the area, so it rubber-bands (and can be pulled) even when the content is short. */}
-        <div style={{ minHeight: "calc(100% + 1px)" }}>{children}</div>
+        <div
+          style={{
+            minHeight: "calc(100% + 1px)",
+            // Make room for the spinner while it turns, rather than have it sit on the first row.
+            paddingTop: refreshing ? TRIGGER / 2 + 28 : 0,
+            transition: "padding-top 0.2s ease-out",
+          }}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );

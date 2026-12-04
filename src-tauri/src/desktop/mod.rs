@@ -3173,9 +3173,9 @@ fn portal_set_port(port: u16, app: tauri::AppHandle, state: tauri::State<Arc<App
 
 #[tauri::command]
 async fn portal_get_status(state: tauri::State<'_, Arc<AppState>>) -> Result<serde_json::Value, String> {
-    let (is_listening, connected_clients) = state.portal.lock().as_ref()
-        .map(|p| (p.is_listening(), p.connected_clients()))
-        .unwrap_or((false, 0));
+    let (is_listening, connected_clients, connected_device_ids) = state.portal.lock().as_ref()
+        .map(|p| (p.is_listening(), p.connected_clients(), p.connected_device_ids()))
+        .unwrap_or((false, 0, Vec::new()));
     let config = {
         let db = state.database.lock();
         db.get_portal_config()?
@@ -3191,6 +3191,7 @@ async fn portal_get_status(state: tauri::State<'_, Arc<AppState>>) -> Result<ser
         "isEnabled": config.is_enabled,
         "isListening": is_listening,
         "connectedClients": connected_clients,
+        "connectedDeviceIds": connected_device_ids,
         "port": config.port,
         "tailscaleIp": tailscale_ip,
         "tailscaleName": tailscale_name,
@@ -4240,7 +4241,10 @@ pub fn run() {
     let state_for_window_event = state.clone();
     let state_for_portal = state.clone();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_system_components::init());
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
+import { useLiquidGlassWindow } from "@/lib/windowGlass";
 import { setupPortalEventListeners, setupGitChangeForwarding } from "@/stores/portalStore";
 
 export function startDesktopApp(root: HTMLElement) {
@@ -11,6 +12,9 @@ export function startDesktopApp(root: HTMLElement) {
 
   // Initialize git file change forwarding to phones
   setupGitChangeForwarding();
+
+  // Every window runs this entry, so new windows get the glass too.
+  useLiquidGlassWindow();
 
   ReactDOM.createRoot(root).render(
     <React.StrictMode>

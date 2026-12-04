@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import RemoteXterm, { type RemoteXtermHandle } from "../components/RemoteXterm";
 import { ProjectBar, ProjectGate } from "../components/common";
 import { EmptyState, IconButton, MButton, SectionLabel } from "../components/ui";
-import { haptics } from "../lib/platform";
+import { haptics, keyTap } from "../lib/platform";
 import { useConnectionStore, type RemoteTerminal } from "../stores/connectionStore";
 import { useTerminalStore, type MobileTerminal } from "../stores/terminalStore";
 import { showAlert } from "../stores/uiStore";
@@ -41,7 +41,6 @@ const errorText = (err: unknown, fallback: string) =>
   err instanceof Error && err.message ? err.message : typeof err === "string" && err ? err : fallback;
 
 // Buttons must not take focus from the field or the terminal, or the keyboard drops.
-const keepFocus = (e: React.PointerEvent) => e.preventDefault();
 
 export default function TerminalScreen({ active = true }: { active?: boolean }) {
   const status = useConnectionStore((s) => s.status);
@@ -416,7 +415,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               )}
             </div>
             {currentTerminal && (
-              <IconButton icon={Eraser} label="Clear" className="text-muted-foreground" onPointerDown={keepFocus} onClick={handleClear} />
+              <IconButton icon={Eraser} label="Clear" className="text-muted-foreground" {...keyTap(handleClear)} />
             )}
             {availableRemoteTerminals.length > 0 && (
               <IconButton
@@ -534,8 +533,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               type="button"
               aria-label="Natural Language Terminal"
               aria-pressed={showNLT}
-              onPointerDown={keepFocus}
-              onClick={() => setShowNLT(!showNLT)}
+              {...keyTap(() => setShowNLT(!showNLT))}
               className={cn(
                 "m-pressable flex size-10 shrink-0 items-center justify-center rounded-lg text-primary",
                 showNLT && "bg-secondary"
@@ -573,8 +571,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               <button
                 type="button"
                 aria-label="Next command"
-                onPointerDown={keepFocus}
-                onClick={handleHistoryDown}
+                {...keyTap(handleHistoryDown)}
                 className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary"
               >
                 <ArrowDown className="size-[18px]" />
@@ -584,8 +581,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               <button
                 type="button"
                 aria-label="Previous command"
-                onPointerDown={keepFocus}
-                onClick={handleHistoryUp}
+                {...keyTap(handleHistoryUp)}
                 className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary"
               >
                 <History className="size-[18px]" />
@@ -594,17 +590,16 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             <button
               type="button"
               aria-label="New line"
-              onPointerDown={keepFocus}
-              onClick={handleNewLine}
+              {...keyTap(handleNewLine)}
               disabled={!currentId}
               className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary disabled:opacity-40"
             >
               <CornerDownLeft className="size-[18px]" />
             </button>
             <button
-              type="submit"
+              type="button"
               aria-label="Send"
-              onPointerDown={keepFocus}
+              {...keyTap(handleSend)}
               disabled={!currentId || !input.trim()}
               className={cn(
                 "m-pressable flex size-11 shrink-0 items-center justify-center",

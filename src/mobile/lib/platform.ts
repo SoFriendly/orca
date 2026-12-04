@@ -51,3 +51,24 @@ export function relativeTime(timestamp: number | string | undefined): string {
   if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`;
   return new Date(ms).toLocaleDateString();
 }
+
+/**
+ * Props for a button that acts without taking the keyboard away: the extra
+ * keys beside a terminal, a send button beside a field.
+ *
+ * On iOS a tap blurs whatever has focus when its follow-up mouse events arrive,
+ * and the keyboard goes with it. Cancelling `touchend` stops those events (and
+ * the click), so the tap is acted on right there. A touch that scrolled is not
+ * cancelable and is ignored. Mouse and keyboard users get an ordinary click.
+ */
+export function keyTap(action: () => void) {
+  return {
+    onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
+    onTouchEnd: (e: { cancelable: boolean; preventDefault: () => void }) => {
+      if (!e.cancelable) return;
+      e.preventDefault();
+      action();
+    },
+    onClick: action,
+  };
+}

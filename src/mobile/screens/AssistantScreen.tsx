@@ -19,7 +19,7 @@ import { BUILT_IN_ASSISTANTS } from "@/lib/assistants";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { showAlert } from "../stores/uiStore";
-import { haptics } from "../lib/platform";
+import { haptics, keyTap } from "../lib/platform";
 import { ProjectBar, ProjectGate } from "../components/common";
 import { Badge, IconButton, SectionLabel, Sheet } from "../components/ui";
 import RemoteXterm, { type RemoteXtermHandle } from "../components/RemoteXterm";
@@ -352,7 +352,6 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   };
 
   // Buttons must not take focus from the terminal, or the keyboard drops.
-  const keepFocus = (e: React.PointerEvent | React.MouseEvent) => e.preventDefault();
 
   if (!isConnected || !activeProject) {
     return (
@@ -383,11 +382,10 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
                 className={cn("flex h-9 shrink-0 items-center rounded-lg", selected ? "bg-secondary" : "bg-transparent")}
               >
                 <button
-                  onPointerDown={keepFocus}
-                  onClick={() => {
+                  {...keyTap(() => {
                     if (!selected) haptics.selection();
                     setActiveTabId(tab.id);
-                  }}
+                  })}
                   aria-pressed={selected}
                   className={cn(
                     "m-pressable flex h-9 items-center gap-2 pl-3 pr-1 text-sm",
@@ -411,10 +409,10 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
 
         {activeTerminalId && (
           <>
-            <button onPointerDown={keepFocus} onClick={() => send("\n")} aria-label="New line" className={toolButton}>
+            <button {...keyTap(() => send("\n"))} aria-label="New line" className={toolButton}>
               <CornerDownLeft className="size-5" />
             </button>
-            <button onPointerDown={keepFocus} onClick={paste} aria-label="Paste" className={toolButton}>
+            <button {...keyTap(paste)} aria-label="Paste" className={toolButton}>
               <ClipboardPaste className="size-[18px]" />
             </button>
             <button
@@ -427,7 +425,7 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
             </button>
           </>
         )}
-        <IconButton icon={Plus} label="Launch assistant" onPointerDown={keepFocus} onClick={() => setShowLauncher(true)} />
+        <IconButton icon={Plus} label="Launch assistant" {...keyTap(() => setShowLauncher(true))} />
       </div>
 
       {tabs.length === 0 ? (

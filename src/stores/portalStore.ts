@@ -13,6 +13,8 @@ interface PortalStatus {
   isEnabled: boolean;
   isListening: boolean;
   connectedClients: number;
+  /** Linked devices with a live connection right now. */
+  connectedDeviceIds: string[];
   port: number;
   tailscaleIp: string | null;
   tailscaleName: string | null;
@@ -65,6 +67,7 @@ export const usePortalStore = create<PortalState>()(
         isEnabled: false,
         isListening: false,
         connectedClients: 0,
+        connectedDeviceIds: [],
         port: 47821,
         tailscaleIp: null,
         tailscaleName: null,
@@ -285,7 +288,7 @@ async function handleSelectProject(message: Record<string, unknown>) {
 
 // Setup event listeners for backend portal events
 export function setupPortalEventListeners() {
-  listen<{ isListening: boolean; connectedClients: number }>("portal-state-changed", (event) => {
+  listen<{ isListening: boolean; connectedClients: number; connectedDeviceIds: string[] }>("portal-state-changed", (event) => {
     usePortalStore.getState().updateFromBackend(event.payload);
   });
 

@@ -53,6 +53,11 @@ tauri-plugin-barcode-scanner = "2"
 # fork; pinned to the same commit as the JS package.
 tauri-plugin-system-components = { git = "https://github.com/itsthisjustin/tauri-plugin-system-components", rev = "6cb6956da5e6471f4e23dd3356e8286305eb0e32" }
 
+# On macOS the same plugin puts real Liquid Glass (NSGlassEffectView, macOS 26)
+# behind the window in place of the older blur.
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-plugin-system-components = { git = "https://github.com/itsthisjustin/tauri-plugin-system-components", rev = "6cb6956da5e6471f4e23dd3356e8286305eb0e32" }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSProcessInfo"] }

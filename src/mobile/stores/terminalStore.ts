@@ -155,7 +155,9 @@ export const useTerminalStore = create<TerminalStore>((set, get) => {
             title: remoteTerminal.title || "Shell",
             cwd: remoteTerminal.cwd,
             type: "shell",
-            source: "remote",
+            // One a phone started (say, before this app was restarted) is ours to
+            // close for good; one from the desktop's own window is only watched.
+            source: remoteTerminal.spawnedByPhone ? "mobile" : "remote",
           },
         ],
         activeTerminalId: remoteTerminal.id,

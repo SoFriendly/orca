@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "macos",
+  "description": "Liquid Glass window background on macOS",
+  "platforms": ["macOS"],
+  "windows": ["*"],
+  "permissions": [
+    "core:window:allow-set-effects",
+    "system-components:allow-is-glass-supported",
+    "system-components:allow-set-window-glass",
+    "system-components:allow-clear-window-glass"
+  ]
+}

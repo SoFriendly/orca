@@ -66,6 +66,7 @@ export function RemotePortalSettings() {
     isEnabled,
     isListening,
     connectedClients,
+    connectedDeviceIds,
     port,
     tailscaleIp,
     tailscaleName,
@@ -318,9 +319,13 @@ export function RemotePortalSettings() {
                       </div>
                       <div>
                         <p className="text-sm font-medium">{device.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          Last seen {formatTimestamp(device.lastSeen)}
-                        </p>
+                        {connectedDeviceIds?.includes(device.id) ? (
+                          <p className="text-xs text-green-500">Connected now</p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            Last seen {formatTimestamp(device.lastSeen)}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <Button

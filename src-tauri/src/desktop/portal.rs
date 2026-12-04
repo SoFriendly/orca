@@ -48,6 +48,9 @@ struct TerminalInfo {
     cwd: String,
     #[serde(rename = "type")]
     terminal_type: String,
+    /// Started from a phone, so a phone may close it for good (not just stop watching).
+    #[serde(rename = "spawnedByPhone")]
+    spawned_by_phone: bool,
 }
 
 struct Client {
@@ -67,6 +70,9 @@ struct Inner {
     theme: Mutex<Value>,
     listening: AtomicBool,
     next_client: AtomicU64,
+    /// Terminals that phones started. They have no window on the desktop, so
+    /// the phone is the only place to close them.
+    phone_terminals: Mutex<HashSet<String>>,
     /// When recent wrong-passphrase attempts happened, to slow down guessing.
     failed_pairings: Mutex<VecDeque<Instant>>,
 }
@@ -157,6 +163,7 @@ impl Portal {
                 theme: Mutex::new(json!({ "theme": "dark" })),
                 listening: AtomicBool::new(false),
                 next_client: AtomicU64::new(1),
+                phone_terminals: Mutex::new(HashSet::new()),
                 failed_pairings: Mutex::new(VecDeque::new()),
             }),
             accept_task: Mutex::new(None),
@@ -264,7 +271,13 @@ impl Portal {
     /// Start forwarding a terminal's output to one client (or to all paired
     /// clients), beginning with whatever it has printed so far.
     pub fn watch_terminal(&self, terminal_id: &str, client_id: Option<u64>, buffer: Option<&Mutex<Vec<u8>>>) {
+        self.inner.phone_terminals.lock().insert(terminal_id.to_string());
         watch_terminal(&self.inner, terminal_id, client_id, buffer, true);
+    }
+
+    /// The linked devices that have a live connection right now.
+    pub fn connected_device_ids(&self) -> Vec<String> {
+        connected_device_ids(&self.inner)
     }
 
     pub fn send_to_watchers(&self, terminal_id: &str, message: &Value) {
@@ -314,11 +327,19 @@ fn watch_terminal(
     }
 }
 
+fn connected_device_ids(inner: &Inner) -> Vec<String> {
+    let mut ids: Vec<String> = inner.clients.lock().values().filter_map(|c| c.device_id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 fn emit_state(inner: &Inner) {
     let connected = inner.clients.lock().values().filter(|c| c.device_id.is_some()).count();
     let _ = inner.app.emit("portal-state-changed", json!({
         "isListening": inner.listening.load(Ordering::Relaxed),
         "connectedClients": connected,
+        "connectedDeviceIds": connected_device_ids(inner),
     }));
 }
 
@@ -596,14 +617,21 @@ fn status_update(inner: &Inner, state: &AppState) -> Value {
         })
         .collect();
 
-    let terminals: Vec<TerminalInfo> = state.terminals.lock().iter()
-        .map(|(id, t)| TerminalInfo {
-            id: id.clone(),
-            title: t.title.clone(),
-            cwd: t.cwd.clone(),
-            terminal_type: t.terminal_type.clone(),
-        })
-        .collect();
+    let terminals: Vec<TerminalInfo> = {
+        let terminals = state.terminals.lock();
+        let mut by_phone = inner.phone_terminals.lock();
+        // Forget the ones that have exited.
+        by_phone.retain(|id| terminals.contains_key(id));
+        terminals.iter()
+            .map(|(id, t)| TerminalInfo {
+                id: id.clone(),
+                title: t.title.clone(),
+                cwd: t.cwd.clone(),
+                terminal_type: t.terminal_type.clone(),
+                spawned_by_phone: by_phone.contains(id),
+            })
+            .collect()
+    };
 
     let theme = inner.theme.lock().clone();
     json!({

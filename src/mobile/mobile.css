@@ -311,3 +311,105 @@ html.orca-mobile.scanning #root {
 html.orca-mobile.scanning body > *:not(.scanner-overlay) {
   visibility: hidden;
 }
+
+/* Glass capsules: the terminal's key row. A translucent pill with a hairline
+   edge and a top highlight, grouping a few borderless keys. */
+.m-capsule {
+  display: flex;
+  align-items: center;
+  height: 2.875rem;
+  padding: 0 0.25rem;
+  border-radius: 9999px;
+  background-color: hsl(var(--foreground) / 0.08);
+  border: 1px solid hsl(var(--foreground) / 0.1);
+  box-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.1),
+    0 1px 3px hsl(0 0% 0% / 0.18);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+}
+/* The keys inside a capsule that scrolls. The capsule keeps its glass; only
+   the keys fade out towards its ends, which also says there is more to scroll
+   to. (Masking the capsule itself would switch its backdrop blur off.) */
+.m-capsule-scroll {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 0 1rem;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 1.75rem, #000 calc(100% - 1.75rem), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 1.75rem, #000 calc(100% - 1.75rem), transparent);
+}
+.m-capsule-scroll .m-capsule-key {
+  min-width: 3rem;
+}
+.m-capsule-key {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.5rem;
+  height: 2.5rem;
+  padding: 0 0.625rem;
+  border-radius: 9999px;
+  color: hsl(var(--foreground));
+  font-family: "MesloLGS NF", "SF Mono", Menlo, monospace;
+  font-size: 0.875rem;
+  transition: background-color 0.12s;
+}
+.m-capsule-key:active {
+  background-color: hsl(var(--foreground) / 0.14);
+}
+.m-capsule-key-on,
+.m-capsule-key-on:active {
+  background-color: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+
+/* The arrow stick, opened: a dark glass dial under the thumb. The quarter being
+   leaned on is filled in (see ArrowStick); the rest shows faint arrows. */
+.m-dial {
+  border-radius: 9999px;
+  color: hsl(0 0% 100%);
+  background-color: hsl(240 3% 26% / 0.9);
+  border: 1px solid hsl(0 0% 100% / 0.16);
+  box-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.14),
+    0 10px 30px hsl(0 0% 0% / 0.45);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+  overflow: hidden;
+  animation: m-dial-open 0.14s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes m-dial-open {
+  from { transform: scale(0.42); opacity: 0.4; }
+  to { transform: scale(1); opacity: 1; }
+}
+/* A small triangle near the rim, pointing outwards; its wrapper is rotated per direction. */
+.m-dial-arrow {
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  margin-left: -8px;
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 13px solid currentColor;
+}
+.m-dial-knob {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 50% 38%, hsl(240 3% 44%), hsl(240 3% 30%));
+  border: 1px solid hsl(0 0% 100% / 0.18);
+  box-shadow: 0 1px 4px hsl(0 0% 0% / 0.4);
+}
+@media (prefers-reduced-motion: reduce) {
+  .m-dial { animation: none; }
+}

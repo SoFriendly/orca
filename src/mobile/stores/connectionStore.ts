@@ -36,6 +36,8 @@ export interface RemoteTerminal {
   title: string;
   cwd: string;
   type: "shell" | "assistant";
+  /** Started from a phone (this one or another): closing it ends it, since the desktop has no window for it. */
+  spawnedByPhone?: boolean;
 }
 
 export interface PairingTarget {

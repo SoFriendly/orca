@@ -56,8 +56,20 @@ export const useGitStore = create<GitStore>((set, get) => {
       await invoke(command, { repoPath: projectPath, ...params });
       await get().refresh(projectPath, { quiet: !busy });
     } catch (err) {
-      set({ loading: false, error: message(err, fallback) });
+      // A caller that gets the error shows it itself (an alert); the banner is
+      // for failures nobody else will report.
+      set({ loading: false, error: rethrow ? null : message(err, fallback) });
       if (rethrow) throw err;
+    }
+  };
+
+  // The remote the current branch tracks ("origin" when it tracks none), as
+  // the desktop's own pull and push use.
+  const trackingRemote = async (projectPath: string) => {
+    try {
+      return (await invoke<string>("get_branch_tracking_remote", { repoPath: projectPath })) || "origin";
+    } catch {
+      return "origin";
     }
   };
 
@@ -95,8 +107,16 @@ export const useGitStore = create<GitStore>((set, get) => {
       run(projectPath, "checkout_branch", { branch }, "Failed to checkout branch"),
     createBranch: (projectPath, name) =>
       run(projectPath, "create_branch", { name }, "Failed to create branch", { busy: false }),
-    pull: (projectPath) => run(projectPath, "pull_remote", { remote: "origin" }, "Failed to pull"),
-    push: (projectPath) => run(projectPath, "push_remote", { remote: "origin" }, "Failed to push"),
+    pull: async (projectPath) =>
+      run(projectPath, "pull_remote", { remote: await trackingRemote(projectPath) }, "Failed to pull"),
+    push: async (projectPath) => {
+      // A branch that has never been pushed has nothing to push to yet: publish it.
+      const head = get().branches.find((b) => b.isHead && !b.isRemote);
+      if (head && !head.upstream) {
+        return run(projectPath, "publish_branch", { remote: "origin" }, "Failed to push");
+      }
+      return run(projectPath, "push_remote", { remote: await trackingRemote(projectPath) }, "Failed to push");
+    },
     stashSave: (projectPath, stashMessage) =>
       run(projectPath, "stash_save", { message: stashMessage || null }, "Failed to stash changes"),
     stashPop: (projectPath, index) => run(projectPath, "stash_pop", { index }, "Failed to pop stash"),
