@@ -234,14 +234,6 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
     setShowNLT(false);
   };
 
-  // RemoteXterm's hide-keyboard key only blurs the terminal itself; when the
-  // keyboard belongs to one of our fields, drop that too.
-  const handleKeyBarClick = (e: React.MouseEvent) => {
-    if (!(e.target as HTMLElement).closest('button[aria-label="Hide keyboard"]')) return;
-    const focused = document.activeElement as HTMLElement | null;
-    if (focused && rootRef.current?.contains(focused)) focused.blur();
-  };
-
   if (!isConnected || !activeProject) {
     return (
       <>
@@ -361,7 +353,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
           </div>
 
 
-          <div className="flex min-h-0 flex-1 flex-col" onClickCapture={handleKeyBarClick}>
+          <div className="flex min-h-0 flex-1 flex-col">
             {currentId && (
               <RemoteXterm
                 key={currentId}

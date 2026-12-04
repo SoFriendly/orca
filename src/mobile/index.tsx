@@ -30,7 +30,9 @@ function trackViewport() {
     const height = viewport?.height ?? window.innerHeight;
     root.style.setProperty("--app-height", `${height}px`);
     root.style.setProperty("--app-top", `${viewport?.offsetTop ?? 0}px`);
-    root.classList.toggle("keyboard-open", window.innerHeight - height > 120);
+    const keyboardOpen = window.innerHeight - height > 120;
+    root.classList.toggle("keyboard-open", keyboardOpen);
+    if (keyboardOpen !== useUiStore.getState().keyboardOpen) useUiStore.setState({ keyboardOpen });
     // iOS scrolls the page to reveal a focused field; the app handles that itself.
     if (window.scrollY !== 0) window.scrollTo(0, 0);
   };

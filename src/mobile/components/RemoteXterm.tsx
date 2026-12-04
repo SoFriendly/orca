@@ -1,3 +1,4 @@
+import { bindIOSKeyboard, isNativeTextKey } from "../lib/iosTerminalKeyboard";
 import { keyboardCorrection } from "../lib/keyboardCorrection";
 import { DELETE_INPUT_LINE } from "@/lib/terminalSessions";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -12,7 +13,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import "@xterm/xterm/css/xterm.css";
 import { cn } from "@/lib/utils";
 import { hslToHex } from "@/lib/colorUtils";
-import { haptics, keyTap } from "../lib/platform";
+import { haptics, isIOS, keyTap } from "../lib/platform";
 import { useUiStore } from "../stores/uiStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { useThemeStore, type ResolvedTheme } from "../stores/themeStore";
@@ -282,6 +283,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
+  const keyboardOpen = useUiStore((s) => s.keyboardOpen);
   const ctrl = useUiStore((s) => s.ctrl);
   const shift = useUiStore((s) => s.shift);
   const toggleModifier = useUiStore((s) => s.toggleModifier);
@@ -290,7 +292,9 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   const light = useThemeStore((s) => s.light);
   const customTheme = useThemeStore((s) => s.customTheme);
 
+  const resetKeyboard = useRef<(() => void) | undefined>(undefined);
   const transmit = (data: string) => {
+    resetKeyboard.current?.();
     const { shift, ctrl } = useUiStore.getState();
     let out = data;
     if (shift) {
@@ -312,9 +316,29 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     clear: () => termRef.current?.clear(),
   }));
 
+  const [ready, setReady] = useState<{ terminalId: string; fontSize: number }>();
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    let cancelled = false;
+    let fontsReady = false;
+    const check = () => {
+      if (!cancelled && fontsReady && host.clientWidth && host.clientHeight) {
+        observer.disconnect();
+        setReady({ terminalId, fontSize });
+      }
+    };
+    const observer = new ResizeObserver(check);
+    observer.observe(host);
+    Promise.allSettled(["", "bold ", "italic ", "bold italic "].map(
+      (style) => document.fonts.load(`${style}${fontSize}px "MesloLGS NF"`),
+    )).then(() => { fontsReady = true; check(); });
+    return () => { cancelled = true; observer.disconnect(); };
+  }, [terminalId, fontSize]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || ready?.terminalId !== terminalId || ready.fontSize !== fontSize) return;
     const { resolved: t, light: l } = useThemeStore.getState();
     const term = new XTerm({
       theme: terminalTheme(t, l),
@@ -343,7 +367,18 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       input.setAttribute("spellcheck", "true");
     }
 
+    const iosKeyboard = isIOS && input ? bindIOSKeyboard(input, (data) => {
+      if (term.options.scrollOnUserInput) term.scrollToBottom();
+      useTerminalStore.getState().sendInput(terminalId, data);
+    }) : undefined;
+    resetKeyboard.current = iosKeyboard?.reset;
     term.attachCustomKeyEventHandler((event) => {
+      const { ctrl, shift } = useUiStore.getState();
+      if (iosKeyboard && !ctrl && !shift && isNativeTextKey(event)) {
+        // Leave the default text edit to iOS. At an empty field xterm handles
+        // Backspace directly, including deletion of existing remote text.
+        if (event.key !== "Backspace" || input?.value) return false;
+      }
       if (event.key !== "Backspace" || !event.metaKey || event.isComposing) return true;
       event.preventDefault();
       if (event.type === "keydown") transmitRef.current(DELETE_INPUT_LINE);
@@ -385,53 +420,69 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       else if (after.length < before.length) ignoreImeEcho("\x7f");
       else ignoreImeEcho(after);
     };
-    input?.addEventListener("beforeinput", beforeInput);
-    input?.addEventListener("input", afterInput);
+    if (!iosKeyboard) {
+      input?.addEventListener("beforeinput", beforeInput);
+      input?.addEventListener("input", afterInput);
+    }
     useConnectionStore.getState().attachTerminal(terminalId);
     const store = useTerminalStore.getState();
-    for (const chunk of store.getOutput(terminalId)) term.write(chunk);
-    const unsubscribe = store.subscribe(terminalId, (chunk) => term.write(chunk));
     const onData = term.onData((data) => {
       if (data !== imeEcho) transmitRef.current(data);
       imeEcho = undefined;
     });
 
-    // Tell the desktop PTY our size whenever it really changes.
+    // Fit before replaying cursor-addressed output. A newly visible tab also
+    // reclaims its geometry if the desktop resized the shared PTY meanwhile.
     let lastSize = "";
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const refit = () => {
-      if (!host.clientWidth || !host.clientHeight) return;
-      try {
-        fit.fit();
-      } catch {
+      clearTimeout(resizeTimer);
+      if (!host.clientWidth || !host.clientHeight) {
+        lastSize = "";
         return;
       }
-      const size = `${term.cols}x${term.rows}`;
-      if (size === lastSize || term.cols < 20 || term.rows < 4) return;
-      lastSize = size;
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
-        useTerminalStore.getState().resizeTerminal(terminalId, term.cols, term.rows).catch(() => {});
-      }, 120);
+      const size = fit.proposeDimensions();
+      if (!size || size.cols < 2 || size.rows < 1) return;
+      term.resize(size.cols, size.rows);
+      const dimensions = `${size.cols}x${size.rows}`;
+      if (lastSize === dimensions) return;
+      const resize = () => {
+        lastSize = dimensions;
+        store.resizeTerminal(terminalId, size.cols, size.rows).catch(() => {
+          if (lastSize === dimensions) lastSize = "";
+        });
+      };
+      if (lastSize) resizeTimer = setTimeout(resize, 120);
+      else resize();
+    };
+    refit();
+    for (const chunk of store.getOutput(terminalId)) term.write(chunk);
+    const unsubscribe = store.subscribe(terminalId, (chunk) => term.write(chunk));
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        lastSize = "";
+        refit();
+      }
     };
     const observer = new ResizeObserver(refit);
     observer.observe(host);
-    // The bundled font changes the cell size once it loads.
-    document.fonts?.ready.then(refit).catch(() => {});
-    refit();
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       clearTimeout(resizeTimer);
       clearTimeout(echoTimer);
+      iosKeyboard?.dispose();
+      resetKeyboard.current = undefined;
       input?.removeEventListener("beforeinput", beforeInput);
       input?.removeEventListener("input", afterInput);
       observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       onData.dispose();
       unsubscribe();
       term.dispose();
       termRef.current = null;
     };
-  }, [terminalId, fontSize]);
+  }, [terminalId, fontSize, ready]);
 
   useEffect(() => {
     // The theme class lands on <html> in the same tick; read colours after it.
@@ -529,19 +580,19 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
           <div className="m-capsule shrink-0">
             <ArrowStick onArrow={transmit} />
             <button
-              onClick={() => {
-                // Whatever holds the keyboard: this terminal, or a field beside it.
-                termRef.current?.blur();
-                (document.activeElement as HTMLElement | null)?.blur?.();
-              }}
-              aria-label="Hide keyboard"
+              {...keyTap(() => {
+                if (keyboardOpen) (document.activeElement as HTMLElement | null)?.blur();
+                else termRef.current?.focus();
+              })}
+              aria-label={keyboardOpen ? "Hide keyboard" : "Show keyboard"}
+              aria-pressed={keyboardOpen}
               className="m-capsule-key"
             >
               {/* Drawn to the arrow stick's size, so the two read as a pair. */}
               <svg viewBox="0 0 28 28" className="size-7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <rect x="3" y="4.5" width="22" height="13.5" rx="3" />
                 <path d="M7.5 9h.01M11.8 9h.01M16.1 9h.01M20.4 9h.01M7.5 13.3h.01M20.4 13.3h.01M11.5 13.3h5" />
-                <path d="M10.5 22l3.5 2.6 3.5-2.6" />
+                <path d={keyboardOpen ? "M10.5 22l3.5 2.6 3.5-2.6" : "M10.5 24.6L14 22l3.5 2.6"} />
               </svg>
             </button>
           </div>

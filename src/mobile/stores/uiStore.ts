@@ -25,6 +25,7 @@ export interface ScreenMenu {
 }
 
 interface UiStore {
+  keyboardOpen: boolean;
   ctrl: boolean;
   shift: boolean;
   toggleModifier: (key: "ctrl" | "shift") => void;
@@ -42,6 +43,7 @@ interface UiStore {
 let nextDialog = 1;
 
 export const useUiStore = create<UiStore>((set) => ({
+  keyboardOpen: false,
   ctrl: false,
   shift: false,
   toggleModifier: (key) => set((state) => ({ [key]: !state[key] })),

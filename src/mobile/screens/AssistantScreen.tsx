@@ -4,11 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
   Check,
-  ChevronDown,
-  ChevronUp,
   ClipboardPaste,
   CornerDownLeft,
-  Keyboard,
   Loader2,
   Plus,
   Terminal as TerminalIcon,
@@ -40,19 +37,6 @@ const ASSISTANT_OPTIONS: AssistantOption[] = [
 
 /** What to offer when the desktop can't say what is installed. */
 const FALLBACK_INSTALLED = BUILT_IN_ASSISTANTS.map((a) => a.command);
-
-function useKeyboardOpen() {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    const update = () => setOpen(window.innerHeight - viewport.height > 120);
-    viewport.addEventListener("resize", update);
-    update();
-    return () => viewport.removeEventListener("resize", update);
-  }, []);
-  return open;
-}
 
 function AssistantPicker({
   installed,
@@ -115,7 +99,6 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   const [installedCommands, setInstalledCommands] = useState<string[]>([]);
   const [isCheckingInstalled, setIsCheckingInstalled] = useState(true);
   const terminalRef = useRef<RemoteXtermHandle>(null);
-  const keyboardOpen = useKeyboardOpen();
 
   const firstLoadDone = useRef(false);
   const isConnected = status === "connected";
@@ -212,13 +195,6 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
     }
   };
 
-  const toggleKeyboard = () => {
-    if (keyboardOpen) terminalRef.current?.blur();
-    else terminalRef.current?.focus();
-  };
-
-  // Buttons must not take focus from the terminal, or the keyboard drops.
-
   if (!isConnected || !activeProject) {
     return (
       <>
@@ -280,14 +256,6 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
             </button>
             <button {...keyTap(paste)} aria-label="Paste" className={toolButton}>
               <ClipboardPaste className="size-[18px]" />
-            </button>
-            <button
-              onClick={toggleKeyboard}
-              aria-label={keyboardOpen ? "Hide keyboard" : "Show keyboard"}
-              className={cn(toolButton, "w-12 gap-0.5")}
-            >
-              <Keyboard className="size-[18px]" />
-              {keyboardOpen ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
             </button>
           </>
         )}
