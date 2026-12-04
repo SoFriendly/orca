@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
+  Bot,
   Download,
   FolderGit2,
   Loader2,
@@ -8,8 +9,7 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
-  SquareTerminal,
+  Terminal,
   X,
 } from "lucide-react";
 import { belongsToProject } from "@/lib/terminalSessions";
@@ -58,13 +58,13 @@ function SessionPills({ assistants, shells }: { assistants: number; shells: numb
     <span className="flex shrink-0 items-center gap-1">
       {assistants > 0 && (
         <span className="inline-flex items-center gap-0.5 rounded-full bg-ai-soft px-1.5 py-0.5 text-[10px] font-semibold text-ai">
-          <Sparkles className="size-2.5" />
+          <Bot className="size-2.5" />
           {assistants}
         </span>
       )}
       {shells > 0 && (
         <span className="inline-flex items-center gap-0.5 rounded-full bg-success-soft px-1.5 py-0.5 text-[10px] font-semibold text-success">
-          <SquareTerminal className="size-2.5" />
+          <Terminal className="size-2.5" />
           {shells}
         </span>
       )}
@@ -201,7 +201,7 @@ export default function ProjectsScreen() {
       setCloneUrl("");
       setClonePath("");
       setShowClone(false);
-      showAlert("Success", `Repository cloned to ${result}`, [{ text: "OK", onPress: () => openNewRepo(result) }]);
+      await openNewRepo(result);
     } catch (err) {
       haptics.notify("error");
       showAlert("Clone Failed", errorText(err, "Failed to clone repository"));
@@ -221,7 +221,7 @@ export default function ProjectsScreen() {
       setCreateName("");
       setCreatePath("");
       setShowCreate(false);
-      showAlert("Success", `Repository created at ${fullPath}`, [{ text: "OK", onPress: () => openNewRepo(fullPath) }]);
+      await openNewRepo(fullPath);
     } catch (err) {
       haptics.notify("error");
       showAlert("Create Failed", errorText(err, "Failed to create repository"));

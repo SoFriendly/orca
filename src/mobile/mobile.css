@@ -353,6 +353,11 @@ html.orca-mobile.scanning body > *:not(.scanner-overlay) {
   font-size: 0.875rem;
   transition: background-color 0.12s;
 }
+.m-capsule-mod {
+  min-width: 2.25rem;
+  padding: 0 0.5rem;
+  font-size: 0.8125rem;
+}
 .m-capsule-key:active {
   background-color: hsl(var(--foreground) / 0.14);
 }

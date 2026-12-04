@@ -1,27 +1,29 @@
 // The Terminal tab: shells running on the desktop, driven from the phone.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   CornerDownLeft,
   Eraser,
   History,
   Loader2,
+  Pencil,
   Plus,
   Send,
   Sparkles,
-  SquareTerminal,
+  Terminal,
   Wand2,
   X,
 } from "lucide-react";
-import { belongsToProject } from "@/lib/terminalSessions";
+import { belongsToProject, type TerminalSession } from "@/lib/terminalSessions";
 import { cn } from "@/lib/utils";
 import RemoteXterm, { type RemoteXtermHandle } from "../components/RemoteXterm";
 import { ProjectBar, ProjectGate } from "../components/common";
+import { TabManageSheets, useSortableTabs } from "../components/SortableTabs";
 import { EmptyState, IconButton, MButton, SectionLabel } from "../components/ui";
 import { haptics, keyTap } from "../lib/platform";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useTerminalStore } from "../stores/terminalStore";
-import { showAlert } from "../stores/uiStore";
+import { applyTabOrder, showAlert, useUiStore } from "../stores/uiStore";
 
 // What the desktop's scan_project_context returns; passed back to ai_shell_command as is.
 type ProjectContext = Record<string, unknown>;
@@ -75,13 +77,47 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
   const isConnected = status === "connected";
   const projectId = activeProject?.id || "";
   const projectPath = activeProject?.path || "";
+  const orderKey = `${projectId}:shell`;
+  const savedOrder = useUiStore((s) => s.tabOrderByKey[orderKey]);
+
+  const [menuTab, setMenuTab] = useState<TerminalSession | null>(null);
+  const [renameTab, setRenameTab] = useState<TerminalSession | null>(null);
 
   // Assistant terminals belong to the Assistant tab.
-  const shellTerminals = remoteTerminals.filter((t) => t.type === "shell" && activeProject && belongsToProject(t, activeProject, projects));
+  const shellTerminals = useMemo(() => {
+    const raw = remoteTerminals.filter(
+      (t) => t.type === "shell" && activeProject && belongsToProject(t, activeProject, projects)
+    );
+    return applyTabOrder(raw, savedOrder);
+  }, [remoteTerminals, activeProject, projects, savedOrder]);
   const activeTerminalId = projectId ? activeTerminalByProject[projectId] : undefined;
   const currentTerminal =
     shellTerminals.find((t) => t.id === activeTerminalId) ?? shellTerminals[0];
   const currentId = currentTerminal?.id ?? null;
+
+  const handleSelect = (terminalId: string) => {
+    if (terminalId === currentId || !projectId) return;
+    setActiveTerminalByProject((prev) => ({ ...prev, [projectId]: terminalId }));
+    haptics.selection();
+  };
+
+  const sortableVertical = useSortableTabs({
+    orderKey,
+    items: shellTerminals,
+    axis: "y",
+    onSelect: handleSelect,
+    onLongPress: (tab) => setMenuTab(tab),
+    onDoubleTap: (tab) => setRenameTab(tab),
+  });
+
+  const sortableHorizontal = useSortableTabs({
+    orderKey,
+    items: shellTerminals,
+    axis: "x",
+    onSelect: handleSelect,
+    onLongPress: (tab) => setMenuTab(tab),
+    onDoubleTap: (tab) => setRenameTab(tab),
+  });
 
   // Reset Smart Shell draft when switching projects.
   useEffect(() => {
@@ -161,12 +197,6 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
     } catch (err) {
       showAlert("Could not close terminal", String(err));
     }
-  };
-
-  const handleSelect = (terminalId: string) => {
-    if (terminalId === currentId || !projectId) return;
-    setActiveTerminalByProject((prev) => ({ ...prev, [projectId]: terminalId }));
-    haptics.selection();
   };
 
   const handleSend = () => {
@@ -266,20 +296,25 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             <div className="flex flex-col gap-1">
               {shellTerminals.map((terminal) => {
                 const selected = terminal.id === currentId;
+                const dragging = sortableVertical.draggingId === terminal.id;
                 return (
                   <div
                     key={terminal.id}
+                    ref={sortableVertical.registerRef(terminal.id)}
+                    style={sortableVertical.getDragStyle(terminal.id)}
+                    {...sortableVertical.getItemProps(terminal)}
+                    aria-current={selected}
                     className={cn(
-                      "flex items-center rounded-xl transition-colors",
-                      selected ? "bg-primary/12 ring-1 ring-primary/30" : "bg-transparent"
+                      "flex select-none items-center rounded-xl border transition-shadow",
+                      dragging
+                        ? "border-primary bg-card shadow-lg"
+                        : selected
+                          ? "border-primary/40 bg-primary/12"
+                          : "border-transparent bg-transparent"
                     )}
                   >
-                    <button
-                      className="m-pressable flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 pl-2.5 text-left"
-                      aria-current={selected}
-                      onClick={() => handleSelect(terminal.id)}
-                    >
-                      <SquareTerminal
+                    <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 pl-2.5 text-left">
+                      <Terminal
                         className={cn("size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")}
                       />
                       <span className="min-w-0 flex-1">
@@ -292,11 +327,16 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                           {terminal.cwd.split("/").slice(-2).join("/")}
                         </span>
                       </span>
-                    </button>
+                    </div>
                     <button
+                      type="button"
+                      data-tab-close
                       className="m-pressable flex size-10 shrink-0 items-center justify-center text-muted-foreground"
                       aria-label={`Close ${terminal.title}`}
-                      onClick={() => handleCloseTerminal(terminal.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseTerminal(terminal.id);
+                      }}
                     >
                       <X className="size-4" />
                     </button>
@@ -325,33 +365,43 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               !currentTerminal && "md:hidden"
             )}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none md:hidden">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none py-1.5 md:hidden">
               {shellTerminals.map((terminal) => {
                 const selected = terminal.id === currentId;
+                const dragging = sortableHorizontal.draggingId === terminal.id;
                 return (
                   <div
                     key={terminal.id}
+                    ref={sortableHorizontal.registerRef(terminal.id)}
+                    style={sortableHorizontal.getDragStyle(terminal.id)}
+                    {...sortableHorizontal.getItemProps(terminal)}
+                    aria-current={selected}
                     className={cn(
-                      "flex shrink-0 items-center rounded-xl transition-colors",
-                      selected ? "bg-card shadow-sm ring-1 ring-border/80" : "bg-transparent"
+                      "flex h-9 shrink-0 select-none items-center rounded-xl border transition-shadow",
+                      dragging
+                        ? "border-primary bg-card shadow-lg"
+                        : selected
+                          ? "border-border bg-card shadow-sm"
+                          : "border-transparent bg-transparent"
                     )}
                   >
-                    <button
-                      className="m-pressable flex h-9 max-w-40 items-center gap-2 pl-3"
-                      aria-current={selected}
-                      onClick={() => handleSelect(terminal.id)}
-                    >
-                      <SquareTerminal
+                    <div className="flex h-full max-w-40 items-center gap-2 pl-3">
+                      <Terminal
                         className={cn("size-3.5 shrink-0", selected ? "text-primary" : "text-muted-foreground")}
                       />
                       <span className={cn("truncate text-sm font-medium", selected ? "text-foreground" : "text-muted-foreground")}>
                         {terminal.title}
                       </span>
-                    </button>
+                    </div>
                     <button
-                      className="m-pressable flex h-9 w-8 shrink-0 items-center justify-center text-muted-foreground"
+                      type="button"
+                      data-tab-close
+                      className="m-pressable flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground"
                       aria-label={`Close ${terminal.title}`}
-                      onClick={() => handleCloseTerminal(terminal.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseTerminal(terminal.id);
+                      }}
                     >
                       <X className="size-3.5" />
                     </button>
@@ -362,7 +412,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             <div className="hidden min-w-0 flex-1 items-center gap-2 px-2 md:flex">
               {currentTerminal && (
                 <>
-                  <SquareTerminal className="size-4 shrink-0 text-primary" />
+                  <Terminal className="size-4 shrink-0 text-primary" />
                   <span className="shrink-0 text-sm font-semibold text-foreground">{currentTerminal.title}</span>
                   <span className="truncate font-mono text-xs text-muted-foreground">
                     {currentTerminal.cwd}
@@ -371,7 +421,18 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               )}
             </div>
             {currentTerminal && (
-              <IconButton icon={Eraser} label="Clear" className="text-muted-foreground" {...keyTap(handleClear)} />
+              <>
+                <IconButton
+                  icon={Pencil}
+                  label="Rename tab"
+                  className="text-muted-foreground"
+                  onClick={() => {
+                    haptics.selection();
+                    setRenameTab(currentTerminal);
+                  }}
+                />
+                <IconButton icon={Eraser} label="Clear" className="text-muted-foreground" {...keyTap(handleClear)} />
+              </>
             )}
             <IconButton icon={Plus} label="New Shell" className="md:hidden" disabled={spawning} onClick={handleNewTerminal} />
           </div>
@@ -393,7 +454,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                   <p className="text-sm text-muted-foreground">Starting shell…</p>
                 </div>
               ) : (
-                <EmptyState icon={SquareTerminal} title="Terminal ready" message={projectPath}>
+                <EmptyState icon={Terminal} title="Terminal ready" message={projectPath}>
                   <div className="flex flex-col items-stretch gap-2">
                     <MButton icon={<Plus className="size-4" />} onClick={handleNewTerminal}>
                       New Shell
@@ -542,6 +603,18 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
           )}
         </div>
       </div>
+
+      <TabManageSheets
+        orderKey={orderKey}
+        items={shellTerminals}
+        axis="y"
+        menuTab={active ? menuTab : null}
+        renameTab={active ? renameTab : null}
+        onCloseMenu={() => setMenuTab(null)}
+        onOpenRename={(tab) => setRenameTab(tab)}
+        onCloseRename={() => setRenameTab(null)}
+        onCloseTab={handleCloseTerminal}
+      />
     </>
   );
 }

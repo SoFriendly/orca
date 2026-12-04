@@ -656,7 +656,6 @@ function GitPanel({ projectPath }: { projectPath: string }) {
         setSubject("");
         setDescription("");
         haptics.notify("success");
-        showAlert("Success", "Changes committed successfully");
       } catch (err) {
         const text = errorText(err, "Failed to commit");
         haptics.notify("error");

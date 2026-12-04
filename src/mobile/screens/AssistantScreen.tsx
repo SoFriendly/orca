@@ -1,29 +1,32 @@
 // Coding assistants (and plain shells) running on the desktop, one per tab.
 // Assistants already running in this project on the desktop show up here too.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Bot,
   Braces,
   ChevronRight,
   ClipboardPaste,
   Code2,
   CornerDownLeft,
   Loader2,
+  Pencil,
   Plus,
   Rocket,
   Sparkles,
-  SquareTerminal,
+  Terminal,
   X,
 } from "lucide-react";
-import { belongsToProject } from "@/lib/terminalSessions";
+import { belongsToProject, type TerminalSession } from "@/lib/terminalSessions";
 import { cn } from "@/lib/utils";
 import { BUILT_IN_ASSISTANTS } from "@/lib/assistants";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useTerminalStore } from "../stores/terminalStore";
-import { showAlert } from "../stores/uiStore";
+import { applyTabOrder, showAlert, useUiStore } from "../stores/uiStore";
 import { haptics, keyTap } from "../lib/platform";
 import { primaryHex } from "../native/chrome";
 import { nativeSheets, useNativeSheet } from "../native/sheets";
 import { ProjectBar, ProjectGate } from "../components/common";
+import { TabManageSheets, useSortableTabs } from "../components/SortableTabs";
 import { Badge, IconButton, SectionLabel, Sheet } from "../components/ui";
 import RemoteXterm, { type RemoteXtermHandle } from "../components/RemoteXterm";
 
@@ -81,8 +84,8 @@ function assistantMeta(idOrTitle: string): {
     };
   }
   return {
-    icon: SquareTerminal,
-    sfSymbol: "apple.terminal.fill",
+    icon: Terminal,
+    sfSymbol: "apple.terminal",
     badgeClass: "bg-success-soft text-success",
     tabIconClass: "text-success",
   };
@@ -147,16 +150,25 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   const activeProject = useConnectionStore((s) => s.activeProject);
   const projects = useConnectionStore((s) => s.availableProjects);
   const remoteTerminals = useConnectionStore((s) => s.remoteTerminals);
-  const tabs = remoteTerminals.filter((t) => t.type === "assistant" && activeProject && belongsToProject(t, activeProject, projects));
+  const projectId = activeProject?.id || "";
+  const orderKey = `${projectId}:assistant`;
+  const savedOrder = useUiStore((s) => s.tabOrderByKey[orderKey]);
+  const tabs = useMemo(() => {
+    const raw = remoteTerminals.filter(
+      (t) => t.type === "assistant" && activeProject && belongsToProject(t, activeProject, projects)
+    );
+    return applyTabOrder(raw, savedOrder);
+  }, [remoteTerminals, activeProject, projects, savedOrder]);
   const [starting, setStarting] = useState(false);
   const [activeTabByProject, setActiveTabByProject] = useState<Record<string, string>>({});
   const [showLauncher, setShowLauncher] = useState(false);
+  const [menuTab, setMenuTab] = useState<TerminalSession | null>(null);
+  const [renameTab, setRenameTab] = useState<TerminalSession | null>(null);
   const [installedCommands, setInstalledCommands] = useState<string[]>([]);
   const [isCheckingInstalled, setIsCheckingInstalled] = useState(true);
   const terminalRef = useRef<RemoteXtermHandle>(null);
 
   const isConnected = status === "connected";
-  const projectId = activeProject?.id || "";
   const activeTabId = projectId ? activeTabByProject[projectId] : undefined;
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const activeTerminalId = activeTab?.id;
@@ -169,6 +181,18 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
     },
     []
   );
+
+  const sortable = useSortableTabs({
+    orderKey,
+    items: tabs,
+    axis: "x",
+    onSelect: (id) => {
+      if (id !== activeTerminalId) haptics.selection();
+      setActiveTabForProject(id);
+    },
+    onLongPress: (tab) => setMenuTab(tab),
+    onDoubleTap: (tab) => setRenameTab(tab),
+  });
 
   // Which assistants does the desktop have installed?
   useEffect(() => {
@@ -227,10 +251,10 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
     setShowLauncher(false);
   }, [active]);
 
-  // Refresh status whenever returning to this tab so desktop-spawned assistants show up.
+  // Refresh status whenever returning to this tab or switching projects so desktop-spawned assistants show up immediately.
   useEffect(() => {
     if (active && isConnected) useConnectionStore.getState().requestStatus();
-  }, [active, isConnected]);
+  }, [active, isConnected, projectId]);
 
   const useNativeLauncher = nativeSheets();
   const availableOptions = ASSISTANT_OPTIONS.filter(
@@ -299,38 +323,47 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
 
       {/* Sessions bar: shown once there are running sessions */}
       {tabs.length > 0 && (
-        <div className="flex h-12 shrink-0 items-center border-b border-border/80 bg-card/50 pl-2 pr-1">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none">
+        <div className="flex min-h-12 shrink-0 items-center border-b border-border/80 bg-card/50 pl-2 pr-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none py-1.5">
             {tabs.map((tab) => {
               const selected = tab.id === activeTerminalId;
+              const dragging = sortable.draggingId === tab.id;
               const meta = assistantMeta(tab.title);
               const Icon = meta.icon;
               return (
                 <div
                   key={tab.id}
+                  ref={sortable.registerRef(tab.id)}
+                  style={sortable.getDragStyle(tab.id)}
+                  {...sortable.getItemProps(tab)}
+                  aria-pressed={selected}
                   className={cn(
-                    "flex h-9 shrink-0 items-center rounded-xl transition-colors",
-                    selected ? "bg-card shadow-sm ring-1 ring-border/80" : "bg-transparent"
+                    "flex h-9 shrink-0 select-none items-center rounded-xl border transition-shadow",
+                    dragging
+                      ? "border-primary bg-card shadow-lg"
+                      : selected
+                        ? "border-border bg-card shadow-sm"
+                        : "border-transparent bg-transparent"
                   )}
                 >
-                  <button
-                    {...keyTap(() => {
-                      if (!selected) haptics.selection();
-                      setActiveTabForProject(tab.id);
-                    })}
-                    aria-pressed={selected}
+                  <div
                     className={cn(
-                      "m-pressable flex h-9 items-center gap-2 pl-3 pr-1 text-sm font-medium",
+                      "flex h-full items-center gap-2 pl-3 pr-1 text-sm font-medium",
                       selected ? "text-foreground" : "text-muted-foreground"
                     )}
                   >
                     <Icon className={cn("size-3.5 shrink-0", selected ? meta.tabIconClass : "text-muted-foreground")} />
                     <span className="max-w-36 truncate">{tab.title}</span>
-                  </button>
+                  </div>
                   <button
-                    onClick={() => closeTab(tab.id)}
+                    type="button"
+                    data-tab-close
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.id);
+                    }}
                     aria-label={`Close ${tab.title}`}
-                    className="m-pressable flex h-9 w-8 items-center justify-center text-muted-foreground"
+                    className="m-pressable flex h-full w-8 items-center justify-center text-muted-foreground"
                   >
                     <X className="size-3.5" />
                   </button>
@@ -339,8 +372,19 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
             })}
           </div>
 
-          {activeTerminalId && (
+          {activeTab && (
             <>
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.selection();
+                  setRenameTab(activeTab);
+                }}
+                aria-label="Rename tab"
+                className="m-pressable flex h-10 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground"
+              >
+                <Pencil className="size-4" />
+              </button>
               <button {...keyTap(() => send("\n"))} aria-label="New line" className={toolButton}>
                 <CornerDownLeft className="size-[18px]" />
               </button>
@@ -358,7 +402,7 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
           <div className="m-content px-5 py-6">
             <div className="flex flex-col items-center px-4 pb-6 text-center">
               <div className="mb-3.5 flex size-14 items-center justify-center rounded-2xl bg-primary/12 text-primary">
-                <Sparkles className="size-7" />
+                <Bot className="size-7" />
               </div>
               <h2 className="text-lg font-semibold text-foreground">
                 {isCheckingInstalled ? "Checking assistants…" : "Launch an Assistant"}
@@ -396,10 +440,22 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
         open={showLauncher && active && !useNativeLauncher}
         onClose={() => setShowLauncher(false)}
         title="Launch Assistant"
-        icon={<Sparkles className="size-5 text-primary" />}
+        icon={<Bot className="size-5 text-primary" />}
       >
         <AssistantPicker installed={installedCommands} checking={isCheckingInstalled} onPick={launch} />
       </Sheet>
+
+      <TabManageSheets
+        orderKey={orderKey}
+        items={tabs}
+        axis="x"
+        menuTab={active ? menuTab : null}
+        renameTab={active ? renameTab : null}
+        onCloseMenu={() => setMenuTab(null)}
+        onOpenRename={(tab) => setRenameTab(tab)}
+        onCloseRename={() => setRenameTab(null)}
+        onCloseTab={closeTab}
+      />
     </>
   );
 }

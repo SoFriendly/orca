@@ -25,3 +25,8 @@ const workspace = { id: "prox", path: "/work/prox", folders: [{ path: "/work/pro
 const chellSession = { ...session, cwd: "/work/chell" };
 assert.ok(belongsToProject(chellSession, standalone, [standalone, workspace]));
 assert.ok(belongsToProject(chellSession, workspace, [standalone, workspace]));
+
+// A stale/regenerated projectId not present in the DB project list falls back to cwd matching.
+const staleSession: TerminalSession = { ...session, cwd: "/work/chell", projectId: "stale-uuid-not-in-db" };
+assert.ok(belongsToProject(staleSession, standalone, [standalone, workspace]));
+assert.ok(!belongsToProject({ ...staleSession, cwd: "/elsewhere" }, standalone, [standalone, workspace]));

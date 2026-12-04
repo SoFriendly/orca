@@ -5,6 +5,7 @@ import { useConnectionStore } from "../stores/connectionStore";
 // A terminal running on the desktop, drawn here with xterm.js.
 import { createPortal } from "react-dom";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Command, Delete } from "lucide-react";
 import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -99,6 +100,14 @@ const SHIFTED: Record<string, string> = {
   "\x1b[D": "\x1b[1;2D",
 };
 
+/** What Alt (and Alt+Shift) makes of arrow keys. */
+const ALT_ARROWS: Record<string, { alt: string; altShift: string }> = {
+  "\x1b[A": { alt: "\x1b[1;3A", altShift: "\x1b[1;4A" },
+  "\x1b[B": { alt: "\x1b[1;3B", altShift: "\x1b[1;4B" },
+  "\x1b[C": { alt: "\x1b[1;3C", altShift: "\x1b[1;4C" },
+  "\x1b[D": { alt: "\x1b[1;3D", altShift: "\x1b[1;4D" },
+};
+
 type Direction = "up" | "down" | "left" | "right";
 const ARROW: Record<Direction, string> = {
   up: "\x1b[A",
@@ -148,7 +157,7 @@ function BackspaceKey({ erase }: { erase: () => void }) {
       onTouchEnd={(e) => e.cancelable && e.preventDefault()}
       onClick={(e) => { if (e.detail === 0) erase(); }}
     >
-      ⌫
+      <Delete className="size-[18px]" strokeWidth={1.9} />
     </button>
   );
 }
@@ -285,6 +294,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   const termRef = useRef<XTerm | null>(null);
   const keyboardOpen = useUiStore((s) => s.keyboardOpen);
   const ctrl = useUiStore((s) => s.ctrl);
+  const alt = useUiStore((s) => s.alt);
   const shift = useUiStore((s) => s.shift);
   const toggleModifier = useUiStore((s) => s.toggleModifier);
   const tapRef = useRef<{ x: number; y: number; at: number } | null>(null);
@@ -295,14 +305,24 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   const resetKeyboard = useRef<(() => void) | undefined>(undefined);
   const transmit = (data: string) => {
     resetKeyboard.current?.();
-    const { shift, ctrl } = useUiStore.getState();
+    const { shift, ctrl, alt } = useUiStore.getState();
     let out = data;
-    if (shift) {
+    if (shift && !alt) {
       out = SHIFTED[data] ?? (data.length === 1 ? data.toUpperCase() : data);
     }
     if (ctrl && out.length === 1) {
       const code = out.toUpperCase().charCodeAt(0);
       if (code >= 64 && code <= 95) out = String.fromCharCode(code - 64);
+    }
+    if (alt) {
+      const arrow = ALT_ARROWS[data];
+      if (arrow) {
+        out = shift ? arrow.altShift : arrow.alt;
+      } else if (shift && out.length === 1) {
+        out = `\x1b${out.toUpperCase()}`;
+      } else {
+        out = `\x1b${out}`;
+      }
     }
     useTerminalStore.getState().sendInput(terminalId, out);
   };
@@ -373,8 +393,8 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     }) : undefined;
     resetKeyboard.current = iosKeyboard?.reset;
     term.attachCustomKeyEventHandler((event) => {
-      const { ctrl, shift } = useUiStore.getState();
-      if (iosKeyboard && !ctrl && !shift && isNativeTextKey(event)) {
+      const { ctrl, alt, shift } = useUiStore.getState();
+      if (iosKeyboard && !ctrl && !alt && !shift && isNativeTextKey(event)) {
         // Leave the default text edit to iOS. At an empty field xterm handles
         // Backspace directly, including deletion of existing remote text.
         if (event.key !== "Backspace" || input?.value) return false;
@@ -540,9 +560,19 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
                 toggleModifier("ctrl");
               })}
               aria-pressed={ctrl}
-              className={cn("m-capsule-key", ctrl && "m-capsule-key-on")}
+              className={cn("m-capsule-key m-capsule-mod", ctrl && "m-capsule-key-on")}
             >
               ctrl
+            </button>
+            <button
+              {...keyTap(() => {
+                haptics.selection();
+                toggleModifier("alt");
+              })}
+              aria-pressed={alt}
+              className={cn("m-capsule-key m-capsule-mod", alt && "m-capsule-key-on")}
+            >
+              alt
             </button>
             <button
               {...keyTap(() => {
@@ -550,7 +580,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
                 toggleModifier("shift");
               })}
               aria-pressed={shift}
-              className={cn("m-capsule-key", shift && "m-capsule-key-on")}
+              className={cn("m-capsule-key m-capsule-mod", shift && "m-capsule-key-on")}
             >
               shift
             </button>
@@ -561,9 +591,10 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
             <button
               {...keyTap(() => erase(true))}
               aria-label="Delete input line (Command Backspace)"
-              className="m-capsule-key"
+              className="m-capsule-key gap-0.5"
             >
-              ⌘⌫
+              <Command className="size-[15px]" strokeWidth={2} />
+              <Delete className="size-[18px]" strokeWidth={1.9} />
             </button>
             {KEYS.map((key) => (
               <button

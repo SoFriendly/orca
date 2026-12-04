@@ -802,9 +802,10 @@ fn spawn_terminal(
     } else if shell.is_empty() {
         "shell".to_string()
     } else {
-        let assistant_commands = ["claude", "agy", "codex", "opencode"];
+        let assistant_commands = ["claude", "agy", "antigravity", "codex", "opencode"];
         let cmd = shell.split_whitespace().next().unwrap_or("");
-        if assistant_commands.contains(&cmd) {
+        let base = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
+        if assistant_commands.contains(&base) {
             "assistant".to_string()
         } else {
             "shell".to_string()

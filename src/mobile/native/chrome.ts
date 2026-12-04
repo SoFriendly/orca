@@ -34,6 +34,7 @@ export interface NativeTab {
   id: string;
   title: string;
   sfSymbol: string;
+  image?: string;
 }
 
 /** Decided once, before React mounts. */

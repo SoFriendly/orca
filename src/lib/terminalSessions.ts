@@ -19,8 +19,14 @@ function normalizePath(path: string) {
 }
 
 export function belongsToProject(session: TerminalSession, project: ProjectLocation, projects: ProjectLocation[] = []) {
-  if (session.projectId) return session.projectId === project.id;
-  // Older hosts report only cwd. A nested project's root wins over its parent.
+  if (session.projectId) {
+    if (session.projectId === project.id) return true;
+    // Trust a different projectId when it belongs to another known project (or no project list
+    // was supplied). If the desktop window held a stale/regenerated UUID absent from the DB list,
+    // fall through to cwd matching so live sessions still appear.
+    if (projects.length === 0 || projects.some((p) => p.id === session.projectId)) return false;
+  }
+  // Older hosts (or stale projectIds) match by cwd. A nested project's root wins over its parent.
   const cwd = normalizePath(session.cwd);
   const matchLength = (p: ProjectLocation) => Math.max(-1, ...[p.path, ...(p.folders ?? []).map((f) => f.path)]
     .filter(Boolean)

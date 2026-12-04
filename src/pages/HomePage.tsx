@@ -150,10 +150,12 @@ export default function HomePage() {
       });
 
       if (selected && typeof selected === "string") {
+        const existing = projects.find((p) => p.path === selected);
         const name = selected.split(/[/\\]/).pop() || "Unknown";
         const project: Project = ensureFolders({
-          id: crypto.randomUUID(),
-          name,
+          ...(existing ?? {}),
+          id: existing?.id ?? crypto.randomUUID(),
+          name: existing?.name ?? name,
           path: selected,
           lastOpened: new Date().toISOString(),
         });

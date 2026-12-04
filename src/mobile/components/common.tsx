@@ -89,7 +89,7 @@ export function useBarActions(): { leading: BarAction[]; trailing: BarAction[] }
       {
         id: "settings",
         label: "Settings",
-        sfSymbol: "gearshape.fill",
+        sfSymbol: "gearshape",
         icon: Settings,
         onPress: () => openSheet("settings"),
       },
@@ -112,11 +112,11 @@ export function ProjectBar() {
   return (
     <TopBar {...actions} title={project?.name ?? "Orca"}>
       {project && (
-        <div className="flex min-w-0 max-w-full items-center gap-1.5">
+        <div className="flex min-w-0 max-w-full items-center gap-1.5 py-1">
           <button
             type="button"
             aria-label={`Switch project (${project.name})`}
-            className="m-pressable flex min-w-0 items-center gap-1.5 rounded-full bg-card/80 px-3 py-1.5 shadow-sm ring-1 ring-border/70"
+            className="m-pressable flex min-w-0 items-center gap-1.5 rounded-full border border-border/80 bg-card/90 px-3 py-1.5 shadow-sm"
             onClick={() => {
               haptics.selection();
               setShowProjectSwitcher(true);
@@ -135,7 +135,7 @@ export function ProjectBar() {
           <button
             type="button"
             aria-label={`Switch branch (${gitStatus?.branch || "loading"})`}
-            className="m-pressable flex min-w-0 shrink items-center gap-1.5 rounded-full bg-card/80 px-3 py-1.5 shadow-sm ring-1 ring-border/70"
+            className="m-pressable flex min-w-0 shrink items-center gap-1.5 rounded-full border border-border/80 bg-card/90 px-3 py-1.5 shadow-sm"
             onClick={() => {
               haptics.selection();
               useGitStore.getState().setShowBranchPicker(true);

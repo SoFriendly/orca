@@ -52,10 +52,10 @@ export const useProjectStore = create<ProjectState>()(
         // Check if project already exists (by path)
         const exists = state.projects.some(p => p.path === migratedProject.path);
         if (exists) {
-          // Update existing project with all new data (name, folders, lastOpened)
+          // Preserve the existing project's id so it stays aligned with the SQLite database row.
           return {
             projects: state.projects.map(p =>
-              p.path === migratedProject.path ? { ...p, ...migratedProject } : p
+              p.path === migratedProject.path ? { ...p, ...migratedProject, id: p.id } : p
             ),
           };
         }

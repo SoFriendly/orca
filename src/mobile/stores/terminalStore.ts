@@ -13,6 +13,7 @@ const listeners = new Map<string, Set<OutputListener>>();
 interface TerminalStore {
   spawnTerminal: (cwd: string, command?: string, type?: "shell" | "assistant", title?: string) => Promise<string>;
   killTerminal: (terminalId: string) => Promise<void>;
+  renameTerminal: (terminalId: string, title: string) => Promise<void>;
   sendInput: (terminalId: string, data: string) => void;
   appendOutput: (terminalId: string, data: Uint8Array) => void;
   /** Everything buffered so far, for a view that is just mounting. */
@@ -53,6 +54,20 @@ export const useTerminalStore = create<TerminalStore>(() => ({
   killTerminal: async (terminalId) => {
     const { invoke, requestStatus } = useConnectionStore.getState();
     await invoke("kill_terminal", { id: terminalId });
+    requestStatus();
+  },
+
+  renameTerminal: async (terminalId, title) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    // Update locally right away so the tab reflects the new name without waiting for status_update.
+    useConnectionStore.setState((state) => ({
+      remoteTerminals: state.remoteTerminals.map((t) =>
+        t.id === terminalId ? { ...t, title: trimmed } : t
+      ),
+    }));
+    const { invoke, requestStatus } = useConnectionStore.getState();
+    await invoke("rename_terminal", { id: terminalId, title: trimmed });
     requestStatus();
   },
 

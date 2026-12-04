@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, GitBranch, Monitor, MonitorOff, Moon, Sparkles, SquareTerminal, Sun, SunMoon, X } from "lucide-react";
+import { Bot, Check, GitBranch, Monitor, MonitorOff, Moon, Sparkles, Sun, SunMoon, Terminal, X } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -33,9 +33,9 @@ const DEFAULT_TABS: { id: DefaultProjectTab; name: string; hint: string; sfSymbo
     sfSymbol: "wand.and.stars",
     icon: Sparkles,
   },
-  { id: "git", name: "Git", hint: "Open to changed files and history", sfSymbol: "arrow.triangle.branch", icon: GitBranch },
-  { id: "assistant", name: "Assistant", hint: "Open to coding assistants", sfSymbol: "sparkles", icon: Sparkles },
-  { id: "terminal", name: "Terminal", hint: "Open to shell terminals", sfSymbol: "apple.terminal.fill", icon: SquareTerminal },
+  { id: "git", name: "Git", hint: "Open to changed files and history", sfSymbol: "arrow.trianglehead.branch", icon: GitBranch },
+  { id: "assistant", name: "Assistant", hint: "Open to coding assistants", sfSymbol: "sparkles", icon: Bot },
+  { id: "terminal", name: "Terminal", hint: "Open to shell terminals", sfSymbol: "apple.terminal", icon: Terminal },
 ];
 
 function Section({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
