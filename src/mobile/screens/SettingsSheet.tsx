@@ -4,7 +4,8 @@ import { getVersion } from "@tauri-apps/api/app";
 import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useThemeStore, type ThemeOption } from "../stores/themeStore";
-import { confirm } from "../stores/uiStore";
+import { confirm, showAlert, useUiStore } from "../stores/uiStore";
+import { nativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
 import { haptics } from "../lib/platform";
 import { Sheet } from "../components/ui";
 import { AddDesktop, LinkedDesktops } from "./ConnectSheet";
@@ -15,6 +16,13 @@ const THEMES: { id: ThemeOption; name: string; hint?: string; icon: typeof Sun }
   { id: "dark", name: "Orca Purple", icon: Moon },
   { id: "light", name: "Light", icon: Sun },
 ];
+
+const THEME_SYMBOLS: Partial<Record<ThemeOption, string>> = {
+  system: "circle.lefthalf.filled",
+  tokyo: "sparkles",
+  dark: "moon",
+  light: "sun.max",
+};
 
 function Section({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
   return (
@@ -40,7 +48,136 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (val
   );
 }
 
-export default function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+/**
+ * Settings as a system sheet. Everything in it is a tap, a switch or a menu, so
+ * UIKit can draw all of it; adding and removing desktops needs typing and lives
+ * in the Connect sheet, one row away.
+ */
+function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const status = useConnectionStore((s) => s.status);
+  const error = useConnectionStore((s) => s.error);
+  const desktopName = useConnectionStore((s) => s.desktopDeviceName);
+  const portals = useConnectionStore((s) => s.linkedPortals);
+  const activeId = useConnectionStore((s) => s.activePortalId);
+  const theme = useThemeStore((s) => s.theme);
+  const syncWithDesktop = useThemeStore((s) => s.syncWithDesktop);
+  const [version, setVersion] = useState("");
+  const connected = status === "connected";
+
+  useEffect(() => {
+    getVersion().then(setVersion, () => {});
+  }, []);
+
+  // Choosing a theme is its own short sheet: a list with the current one marked.
+  const [pickingTheme, setPickingTheme] = useState(false);
+  useEffect(() => {
+    if (!open) setPickingTheme(false);
+  }, [open]);
+  const choices = [
+    ...THEMES.map((t) => ({ id: t.id, name: t.name, hint: t.hint, symbol: THEME_SYMBOLS[t.id] ?? "paintbrush" })),
+    ...(theme === "custom"
+      ? [{ id: "custom" as ThemeOption, name: "Custom (from desktop)", hint: undefined, symbol: "paintpalette" }]
+      : []),
+  ];
+  const themeName = choices.find((c) => c.id === theme)?.name ?? "Automatic";
+  useNativeSheet(
+    "theme",
+    open && pickingTheme,
+    choices.map((c) => ({
+      id: c.id,
+      label: c.name,
+      ...(c.hint ? { detail: c.hint } : {}),
+      sfSymbol: c.id === theme ? "checkmark.circle.fill" : c.symbol,
+    })),
+    {
+      onClose: () => setPickingTheme(false),
+      onRow: (rowId) => {
+        // Picking a theme here is a choice to stop following the desktop's.
+        const themes = useThemeStore.getState();
+        themes.setSyncWithDesktop(false);
+        themes.setTheme(rowId as ThemeOption);
+        haptics.selection();
+        setPickingTheme(false);
+      },
+    }
+  );
+
+  const others = portals.filter((p) => !(p.id === activeId && connected));
+  const rows: SheetRow[] = [
+    {
+      id: "status",
+      kind: "header",
+      label: connected ? "Connected" : status === "connecting" || status === "pairing" ? "Connecting..." : "Not Connected",
+      detail: connected ? desktopName || "Desktop" : error || "No desktop",
+      sfSymbol: connected ? "wifi" : "wifi.slash",
+    },
+    ...(connected ? [{ id: "disconnect", label: "Disconnect", sfSymbol: "xmark.circle", destructive: true }] : []),
+    ...others.map((p) => ({
+      id: `portal:${p.id}`,
+      label: `Connect to ${p.name}`,
+      detail: p.host,
+      sfSymbol: "desktopcomputer",
+    })),
+    {
+      id: "desktops",
+      label: portals.length ? "Add or Remove Desktops" : "Connect a Desktop",
+      sfSymbol: "qrcode.viewfinder",
+    },
+    {
+      id: "theme",
+      label: "Theme",
+      detail: themeName,
+      sfSymbol: "paintbrush",
+    },
+    {
+      id: "sync",
+      kind: "toggle",
+      label: "Use Desktop Theme",
+      detail: "Match the theme set in Orca on your computer",
+      sfSymbol: "desktopcomputer",
+      on: syncWithDesktop,
+    },
+    {
+      id: "about",
+      kind: "text",
+      label: `Orca ${version}\nThink in changes, not commands.`,
+    },
+  ];
+
+  useNativeSheet("settings", open && !pickingTheme, rows, {
+    onClose,
+    onRow: (rowId) => {
+      if (rowId === "disconnect") {
+        useConnectionStore.getState().disconnect();
+        haptics.notify("warning");
+      } else if (rowId === "desktops") {
+        useUiStore.getState().openSheet("connect");
+      } else if (rowId === "theme") {
+        setPickingTheme(true);
+      } else if (rowId.startsWith("portal:")) {
+        useConnectionStore.getState().selectPortal(rowId.slice("portal:".length)).then(
+          () => haptics.notify("success"),
+          (err) => showAlert("Connection Failed", err instanceof Error ? err.message : "Failed to connect")
+        );
+        onClose();
+      }
+    },
+    onField: (rowId, value) => {
+      if (rowId === "sync") {
+        useThemeStore.getState().setSyncWithDesktop(value === "true");
+        if (value === "true") useConnectionStore.getState().requestStatus();
+      }
+      haptics.selection();
+    },
+  });
+  return null;
+}
+
+export default function SettingsSheet(props: { open: boolean; onClose: () => void }) {
+  return nativeSheets() ? <NativeSettings {...props} /> : <HtmlSettings {...props} />;
+}
+
+function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
   const status = useConnectionStore((s) => s.status);
   const error = useConnectionStore((s) => s.error);
   const desktopName = useConnectionStore((s) => s.desktopDeviceName);

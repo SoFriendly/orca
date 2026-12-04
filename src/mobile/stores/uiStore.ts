@@ -16,8 +16,18 @@ export interface DialogRequest {
   buttons: DialogButton[];
 }
 
+/** A system menu the visible screen adds to the bar (the Git tab's actions). */
+export interface ScreenMenu {
+  label: string;
+  sfSymbol: string;
+  items: { id: string; title: string; sfSymbol?: string; subtitle?: string; destructive?: boolean }[];
+  onSelect: (itemId: string) => void;
+}
+
 interface UiStore {
   tab: TabId;
+  screenMenu: ScreenMenu | null;
+  setScreenMenu: (menu: ScreenMenu | null) => void;
   sheet: SheetId | null;
   dialogs: DialogRequest[];
   setTab: (tab: TabId) => void;
@@ -32,6 +42,8 @@ export const useUiStore = create<UiStore>((set) => ({
   tab: "projects",
   sheet: null,
   dialogs: [],
+  screenMenu: null,
+  setScreenMenu: (screenMenu) => set({ screenMenu }),
   setTab: (tab) => set({ tab }),
   openSheet: (sheet) => set({ sheet }),
   closeSheet: () => set({ sheet: null }),

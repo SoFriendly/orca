@@ -185,11 +185,17 @@ html.orca-mobile {
 html.orca-mobile.native-adaptive {
   --m-bottom-inset: max(env(safe-area-inset-bottom), var(--native-inset-bottom, 0px));
 }
+/* With the tabs in iPhone Duo's side rail nothing of ours is along the bottom:
+   content runs down to the home indicator. */
+html.orca-mobile.native-adaptive.native-rail {
+  --m-bottom-inset: env(safe-area-inset-bottom);
+}
 /* The HTML tab bar sits below the content and pads for the home indicator itself. */
 html.orca-mobile.html-chrome {
   --m-bottom-inset: 0px;
 }
-html.orca-mobile.keyboard-open {
+html.orca-mobile.keyboard-open,
+html.orca-mobile.native-adaptive.native-rail.keyboard-open {
   --m-bottom-inset: 0px;
 }
 
@@ -198,14 +204,18 @@ html.orca-mobile.keyboard-open {
   padding-bottom: var(--m-bottom-inset);
 }
 
-/* A screen's own bar content (project and branch). On a regular iPhone UIKit's
-   buttons float at the two top corners of the page, level with this row, so it
-   sits between them; on iPhone Duo they are in the side rail and it starts at
-   the edge as usual. */
-html.orca-mobile.native-adaptive:not(.native-rail) .m-native-bar {
+/* A screen's own bar content (project and branch), centred over the content
+   whatever shape the device is in. On a regular iPhone UIKit's buttons float at
+   the two top corners of the page, level with this row, so it also keeps clear
+   of them; on iPhone Duo they are in the side rail and need no room here. */
+html.orca-mobile.native-chrome .m-native-bar {
   justify-content: center;
-  padding-left: 4rem;
-  padding-right: 4rem;
+}
+html.orca-mobile.native-adaptive:not(.native-rail) .m-native-bar {
+  /* Each side clears its own buttons. With more on one side the title sits a
+     little off centre, which beats cutting a branch name short on a phone. */
+  padding-left: calc(var(--native-bar-leading, 1) * 3.25rem + 0.75rem);
+  padding-right: calc(var(--native-bar-trailing, 1) * 3.25rem + 0.75rem);
 }
 
 /* Wide layouts: an unfolded iPhone Duo, a tablet, a phone on its side. */
@@ -246,6 +256,19 @@ html.orca-mobile.native-adaptive:not(.native-rail) .m-native-bar {
     padding-right: 0;
   }
 }
+/* A tall sheet stops short of the top, like the system's large detent, so the
+   page behind stays visible above it. */
+@media (max-width: 39.99rem) {
+  .m-sheet-large {
+    height: calc(100% - env(safe-area-inset-top) - 0.75rem);
+  }
+}
+/* The translucent, blurred surface of system sheets. */
+.m-material {
+  background-color: hsl(var(--card) / 0.78);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+}
 .m-sheet-backdrop { animation: m-fade-in 0.18s ease-out; }
 .m-sheet-panel { animation: m-sheet-up 0.26s cubic-bezier(0.32, 0.72, 0, 1); }
 .m-dialog-panel { animation: m-pop-in 0.16s ease-out; }
@@ -270,7 +293,13 @@ html.orca-mobile.native-adaptive:not(.native-rail) .m-native-bar {
 /* xterm in the phone app: no desktop padding, and the page never scrolls under it. */
 html.orca-mobile .xterm { padding: 4px 6px; height: 100%; }
 html.orca-mobile .xterm .xterm-screen { padding: 0; }
-html.orca-mobile .xterm .xterm-viewport { overscroll-behavior: contain; }
+/* xterm's own stylesheet paints the viewport black and, arriving with the
+   lazily loaded terminal code, lands after the app's styles. The terminal's
+   background is the theme's, drawn by the element around it. */
+html.orca-mobile .xterm .xterm-viewport {
+  overscroll-behavior: contain;
+  background-color: transparent;
+}
 
 /* QR scanning: the camera preview sits behind the webview, so everything but
    the scanner overlay gets out of its way. */

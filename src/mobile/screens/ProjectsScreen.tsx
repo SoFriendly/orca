@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, Download, FolderGit2, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useConnectionStore, type DesktopProject } from "../stores/connectionStore";
 import { showAlert, useUiStore } from "../stores/uiStore";
-import { haptics, relativeTime } from "../lib/platform";
+import { haptics, isIOS, relativeTime } from "../lib/platform";
+import { remote } from "../lib/remote";
+import { RefreshScroll } from "../components/RefreshScroll";
 import { useBarActions } from "../components/common";
 import { Field, MButton, SectionLabel, Sheet, TextInput, TopBar } from "../components/ui";
 
@@ -69,11 +71,24 @@ export default function ProjectsScreen() {
     if (connected) requestStatus();
   }, [connected, requestStatus]);
 
-  const refresh = useCallback(() => {
+  // The desktop answers a status request with a status update; wait for it,
+  // but not for ever.
+  const refresh = useCallback(async () => {
     if (!connected) return;
     setRefreshing(true);
     requestStatus();
-    setTimeout(() => setRefreshing(false), 600);
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(done, 4000);
+      const stop = remote.onMessage((message) => {
+        if (message.type === "status_update") done();
+      });
+      function done() {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      }
+    });
+    setRefreshing(false);
   }, [connected, requestStatus]);
 
   const open = (project: DesktopProject) => {
@@ -137,7 +152,7 @@ export default function ProjectsScreen() {
   return (
     <>
       <TopBar {...actions} title="Orca" />
-      <div className="m-scroll">
+      <RefreshScroll onRefresh={refresh}>
         <div className="m-content px-6">
           <div className="flex flex-col items-center py-8">
             <img src="/orca-icon.png" alt="" className="mb-4 size-16 rounded-2xl" />
@@ -200,9 +215,12 @@ export default function ProjectsScreen() {
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <SectionLabel>Recent Projects</SectionLabel>
-                <button onClick={refresh} aria-label="Refresh projects" className="m-pressable -mr-2 flex size-9 items-center justify-center text-muted-foreground">
-                  <RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} />
-                </button>
+                {/* Pulling down refreshes where the system rubber-bands; elsewhere, this. */}
+                {!isIOS && (
+                  <button onClick={refresh} aria-label="Refresh projects" className="m-pressable -mr-2 flex size-9 items-center justify-center text-muted-foreground">
+                    <RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} />
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                 {sorted.map((project) => (
@@ -236,7 +254,7 @@ export default function ProjectsScreen() {
             </div>
           )}
         </div>
-      </div>
+      </RefreshScroll>
 
       <Sheet open={showClone} onClose={() => setShowClone(false)} title="Clone Repository" dismissable={!cloning} icon={<Download className="size-5 text-primary" />}>
         <div className="space-y-4 pt-2">

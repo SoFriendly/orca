@@ -1,9 +1,9 @@
 // Building blocks shared by every phone screen.
-import { useEffect, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { nativeChrome, useCoversScreen, useNativeButton } from "../native/chrome";
+import { nativeChrome, useCoversScreen, useNativeButton, type NativeMenuItem } from "../native/chrome";
 import { useUiStore } from "../stores/uiStore";
 
 type IconType = ComponentType<{ className?: string }>;
@@ -84,13 +84,17 @@ export interface BarAction {
   /** Hex colour, to signal state (connected / not). */
   tint?: string;
   onPress: () => void;
+  /** Native chrome only: tapping opens a system menu of these instead of calling onPress. */
+  menu?: NativeMenuItem[];
+  onSelect?: (itemId: string) => void;
 }
 
 function NativeAction({ action, anchor }: { action: BarAction; anchor: "leading" | "trailing" }) {
   useNativeButton(
     action.id,
-    { sfSymbol: action.sfSymbol, anchor, label: action.label, tint: action.tint },
-    action.onPress
+    { sfSymbol: action.sfSymbol, anchor, label: action.label, tint: action.tint, menu: action.menu },
+    action.onPress,
+    action.onSelect
   );
   return null;
 }
@@ -101,6 +105,12 @@ function NativeAction({ action, anchor }: { action: BarAction; anchor: "leading"
  * same time, and each native button must have exactly one owner.
  */
 export function NativeBarButtons({ leading, trailing }: { leading: BarAction[]; trailing: BarAction[] }) {
+  // The page keeps its title clear of however many buttons sit beside it.
+  useEffect(() => {
+    const root = document.documentElement.style;
+    root.setProperty("--native-bar-leading", String(leading.length));
+    root.setProperty("--native-bar-trailing", String(trailing.length));
+  }, [leading.length, trailing.length]);
   if (!nativeChrome) return null;
   return (
     <>
@@ -175,27 +185,65 @@ export function Sheet({
   children: ReactNode;
 }) {
   useCoversScreen(open);
+  const panel = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ startY: number; dy: number } | null>(null);
   if (!open) return null;
+
+  // Dragging the header down takes the sheet with it; far enough and it closes.
+  const move = (dy: number, animate: boolean) => {
+    const el = panel.current;
+    if (!el) return;
+    el.style.transition = animate ? "transform 0.22s cubic-bezier(0.32, 0.72, 0, 1)" : "none";
+    el.style.transform = dy ? `translateY(${dy}px)` : "";
+  };
+  const dragHandlers = dismissable
+    ? {
+        onPointerDown: (e: React.PointerEvent) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          drag.current = { startY: e.clientY, dy: 0 };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        },
+        onPointerMove: (e: React.PointerEvent) => {
+          if (!drag.current) return;
+          drag.current.dy = Math.max(0, e.clientY - drag.current.startY);
+          move(drag.current.dy, false);
+        },
+        onPointerUp: () => {
+          const dy = drag.current?.dy ?? 0;
+          drag.current = null;
+          if (dy > 110) onClose();
+          else move(0, true);
+        },
+        onPointerCancel: () => {
+          drag.current = null;
+          move(0, true);
+        },
+      }
+    : {};
+
   return createPortal(
     <div className="absolute inset-0 z-50 flex flex-col justify-end sm:items-center sm:justify-center">
-      <div className="m-sheet-backdrop absolute inset-0 bg-black/50" onClick={dismissable ? onClose : undefined} />
+      <div className="m-sheet-backdrop absolute inset-0 bg-black/40" onClick={dismissable ? onClose : undefined} />
       <div
+        ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "m-sheet-panel relative flex w-full flex-col bg-card text-card-foreground shadow-2xl",
-          "rounded-t-3xl sm:max-w-xl sm:rounded-3xl",
-          full ? "h-full rounded-none sm:h-[min(88%,52rem)]" : "max-h-[92%]"
+          "m-sheet-panel m-material relative flex w-full flex-col text-card-foreground shadow-2xl",
+          "rounded-t-[1.75rem] sm:max-w-xl sm:rounded-[1.75rem]",
+          full ? "m-sheet-large sm:h-[min(88%,52rem)]" : "max-h-[92%]"
         )}
-        style={{ paddingTop: full ? "env(safe-area-inset-top)" : undefined }}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 py-2 pl-5 pr-2">
-          <div className="flex min-w-0 items-center gap-2">
-            {icon}
-            <h2 className="truncate text-lg font-semibold">{title}</h2>
+        <div className="shrink-0 touch-none" {...dragHandlers}>
+          <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-foreground/25" aria-hidden />
+          <div className="flex items-center justify-between gap-2 pb-1 pl-5 pr-2 pt-0.5">
+            <div className="flex min-w-0 items-center gap-2">
+              {icon}
+              <h2 className="truncate text-lg font-semibold">{title}</h2>
+            </div>
+            <IconButton icon={X} label="Close" onClick={onClose} className="text-muted-foreground" disabled={!dismissable} />
           </div>
-          <IconButton icon={X} label="Close" onClick={onClose} className="text-muted-foreground" disabled={!dismissable} />
         </div>
         <div
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5"
@@ -226,8 +274,8 @@ export function DialogHost() {
   const stacked = dialog.buttons.length > 2;
   return createPortal(
     <div className="absolute inset-0 z-[60] flex items-center justify-center p-8">
-      <div className="m-sheet-backdrop absolute inset-0 bg-black/50" />
-      <div role="alertdialog" aria-modal="true" aria-label={dialog.title} className="m-dialog-panel relative w-full max-w-xs overflow-hidden rounded-2xl bg-card text-card-foreground shadow-2xl">
+      <div className="m-sheet-backdrop absolute inset-0 bg-black/40" />
+      <div role="alertdialog" aria-modal="true" aria-label={dialog.title} className="m-dialog-panel m-material relative w-full max-w-xs overflow-hidden rounded-[1.75rem] text-card-foreground shadow-2xl">
         <div className="px-5 pb-4 pt-5 text-center">
           <h2 className="text-[17px] font-semibold">{dialog.title}</h2>
           {dialog.message && (

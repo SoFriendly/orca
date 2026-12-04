@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronDown, FolderGit2, GitBranch, Settings, Wifi, WifiOff } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, FolderGit2, GitBranch, MoreHorizontal, Settings, Wifi, WifiOff } from "lucide-react";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useGitStore } from "../stores/gitStore";
 import { confirm, useUiStore } from "../stores/uiStore";
@@ -10,6 +10,7 @@ export function useBarActions(): { leading: BarAction[]; trailing: BarAction[] }
   const status = useConnectionStore((s) => s.status);
   const desktopName = useConnectionStore((s) => s.desktopDeviceName);
   const openSheet = useUiStore((s) => s.openSheet);
+  const screenMenu = useUiStore((s) => s.screenMenu);
   const connected = status === "connected";
 
   return {
@@ -30,6 +31,19 @@ export function useBarActions(): { leading: BarAction[]; trailing: BarAction[] }
       },
     ],
     trailing: [
+      ...(screenMenu
+        ? [
+            {
+              id: "screen-menu",
+              label: screenMenu.label,
+              sfSymbol: screenMenu.sfSymbol,
+              icon: MoreHorizontal,
+              onPress: () => {},
+              menu: screenMenu.items,
+              onSelect: screenMenu.onSelect,
+            },
+          ]
+        : []),
       {
         id: "settings",
         label: "Settings",

@@ -25,6 +25,9 @@ import { showAlert, useUiStore } from "../stores/uiStore";
 import { haptics, relativeTime } from "../lib/platform";
 import { ProjectBar, ProjectGate } from "../components/common";
 import { Badge, IconButton, MButton, SectionLabel, Sheet, TextInput } from "../components/ui";
+import { RefreshScroll } from "../components/RefreshScroll";
+import { nativeChrome } from "../native/chrome";
+import { nativeSheets, useNativeSheet } from "../native/sheets";
 import { DiffView, MONO_FONT } from "./git/DiffView";
 
 /** At this width the file list and the open file's diff sit side by side. */
@@ -210,6 +213,8 @@ function BranchPicker({ projectPath, branches }: { projectPath: string; branches
       await createBranch(projectPath, name);
       setNewName("");
       haptics.notify("success");
+      // Back to the list (the system one, where there is one) to switch to it.
+      setNaming(false);
     } catch (err) {
       showAlert("Error", errorText(err, "Failed to create branch"));
     } finally {
@@ -217,11 +222,44 @@ function BranchPicker({ projectPath, branches }: { projectPath: string; branches
     }
   };
 
+  // Switching is a list of taps, which UIKit draws as a system sheet. Naming a
+  // new branch needs a keyboard that leaves the name alone, so "New Branch"
+  // hands over to the HTML sheet below.
+  const local = branches.filter((b) => !b.isRemote);
+  const [naming, setNaming] = useState(false);
+  const native = nativeSheets() && !naming;
+  useEffect(() => {
+    if (!open) setNaming(false);
+  }, [open]);
+  useNativeSheet(
+    "branches",
+    open && native,
+    [
+      ...local.map((b) => ({
+        id: `branch:${b.name}`,
+        label: b.name,
+        sfSymbol: b.isHead ? "checkmark.circle.fill" : "arrow.triangle.branch",
+        ...(b.isHead ? { badge: "Current" } : {}),
+      })),
+      { id: "new", label: "New Branch", sfSymbol: "plus" },
+    ],
+    {
+      // Dismissed by hand. Our own closes (a row acted) take the entry away
+      // first, so they don't come back through here.
+      onClose: () => setShowBranchPicker(false),
+      onRow: (rowId) => {
+        if (rowId === "new") return setNaming(true);
+        const branch = local.find((b) => `branch:${b.name}` === rowId);
+        if (branch) checkout(branch);
+      },
+    }
+  );
+
   return (
     <Sheet
-      open={open}
+      open={open && !native}
       onClose={() => setShowBranchPicker(false)}
-      title="Switch Branch"
+      title={naming ? "New Branch" : "Switch Branch"}
       icon={<GitBranch className="size-5 text-primary" />}
     >
       <div className="space-y-1">
@@ -743,6 +781,28 @@ function GitPanel({ projectPath }: { projectPath: string }) {
     });
   };
 
+  // With native chrome the git actions are a system menu on a glass button in
+  // the bar (or iPhone Duo's rail), not icons in the page.
+  const menuActions = useRef<Record<string, () => void>>({});
+  menuActions.current = { pull: handlePull, push: handlePush, stash: handleStash, refresh: handleRefresh };
+  const ahead = gitStatus?.ahead ?? 0;
+  const behind = gitStatus?.behind ?? 0;
+  useEffect(() => {
+    if (!nativeChrome || !visible) return;
+    useUiStore.getState().setScreenMenu({
+      label: "Git actions",
+      sfSymbol: "ellipsis",
+      items: [
+        { id: "pull", title: "Pull", sfSymbol: "arrow.down", subtitle: behind ? `${behind} to pull` : undefined },
+        { id: "push", title: "Push", sfSymbol: "arrow.up", subtitle: ahead ? `${ahead} to push` : undefined },
+        ...(hasChanges ? [{ id: "stash", title: "Stash Changes", sfSymbol: "archivebox" }] : []),
+        { id: "refresh", title: "Refresh", sfSymbol: "arrow.clockwise" },
+      ],
+      onSelect: (id) => menuActions.current[id]?.(),
+    });
+    return () => useUiStore.getState().setScreenMenu(null);
+  }, [visible, hasChanges, ahead, behind]);
+
   /* ---- pieces ---- */
 
   const allSelected = selected.length === files.length;
@@ -787,20 +847,11 @@ function GitPanel({ projectPath }: { projectPath: string }) {
     </div>
   ) : null;
 
-  const commitForm = hasChanges && (
-    <section>
-      <div className="mb-1 flex items-center justify-between">
-        <SectionLabel>Commit</SectionLabel>
-        <button
-          className="m-pressable -my-1 flex h-9 items-center gap-1.5 rounded-lg bg-muted px-3 text-xs font-medium text-muted-foreground disabled:opacity-60"
-          onClick={handleGenerate}
-          disabled={generating}
-        >
-          {generating ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-ai" />}
-          {generating ? "Generating..." : "AI"}
-        </button>
-      </div>
-      <div className={cn(CARD, "space-y-3 p-3")}>
+  // The fields and button, without a frame: inline it is a card in the page;
+  // beside the diff it is a panel fixed to the bottom of the file column.
+  const commitFields = (
+    <>
+      <div className="relative">
         <TextInput
           placeholder="Summary (required)"
           aria-label="Commit summary"
@@ -810,25 +861,44 @@ function GitPanel({ projectPath }: { projectPath: string }) {
           value={subject}
           onChange={(e) => setSubject(e.target.value)}
           disabled={generating}
+          className="pr-12"
         />
-        <textarea
-          placeholder="Description (optional)"
-          aria-label="Commit description"
-          rows={3}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
+        <button
+          className="m-pressable absolute right-0.5 top-0.5 flex size-11 items-center justify-center rounded-xl text-ai disabled:opacity-60"
+          aria-label="Write the commit message with AI"
+          onClick={handleGenerate}
           disabled={generating}
-          className="block min-h-20 w-full resize-none rounded-xl border border-input bg-background px-4 py-3 text-foreground outline-none placeholder:text-muted-foreground focus:border-primary disabled:opacity-60"
-        />
-        <MButton
-          className="w-full"
-          onClick={handleCommit}
-          loading={busy === "commit"}
-          disabled={loading || !subject.trim() || selected.length === 0}
         >
-          {busy === "commit" ? "Committing..." : `Commit ${selected.length} file${selected.length !== 1 ? "s" : ""}`}
-        </MButton>
+          {generating ? <Loader2 className="size-[18px] animate-spin" /> : <Sparkles className="size-[18px]" />}
+        </button>
       </div>
+      <textarea
+        placeholder="Description (optional)"
+        aria-label="Commit description"
+        rows={wide ? 2 : 3}
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        disabled={generating}
+        className={cn(
+          "block w-full resize-none rounded-xl border border-input bg-background px-4 py-3 text-foreground outline-none placeholder:text-muted-foreground focus:border-primary disabled:opacity-60",
+          wide ? "min-h-16" : "min-h-20"
+        )}
+      />
+      <MButton
+        className="w-full"
+        onClick={handleCommit}
+        loading={busy === "commit"}
+        disabled={loading || !subject.trim() || selected.length === 0}
+      >
+        {busy === "commit" ? "Committing..." : `Commit ${selected.length} file${selected.length !== 1 ? "s" : ""}`}
+      </MButton>
+    </>
+  );
+
+  const commitForm = hasChanges && (
+    <section>
+      <SectionLabel className="mb-2">Commit</SectionLabel>
+      <div className={cn(CARD, "space-y-3 p-3")}>{commitFields}</div>
     </section>
   );
 
@@ -840,38 +910,48 @@ function GitPanel({ projectPath }: { projectPath: string }) {
         <Segment active={tab === "changes"} onClick={() => setTab("changes")}>Changes</Segment>
         <Segment active={tab === "history"} onClick={() => setTab("history")}>History</Segment>
       </div>
-      <div className="flex items-center text-muted-foreground">
-        {hasChanges && (
+      {nativeChrome ? (
+        // The actions are in the bar's menu; this only says when one is running.
+        busy && busy !== "commit" ? (
+          <div className="flex items-center gap-2 pr-2 text-sm text-muted-foreground" role="status">
+            <Loader2 className="size-4 animate-spin" />
+            {{ pull: "Pulling...", push: "Pushing...", stash: "Stashing...", refresh: "Refreshing..." }[busy]}
+          </div>
+        ) : null
+      ) : (
+        <div className="flex items-center text-muted-foreground">
+          {hasChanges && (
+            <IconButton
+              icon={busy === "stash" ? Spinner : Archive}
+              label="Stash changes"
+              className="text-muted-foreground"
+              disabled={loading}
+              onClick={handleStash}
+            />
+          )}
           <IconButton
-            icon={busy === "stash" ? Spinner : Archive}
-            label="Stash changes"
+            icon={busy === "pull" ? Spinner : ArrowDown}
+            label="Pull"
             className="text-muted-foreground"
             disabled={loading}
-            onClick={handleStash}
+            onClick={handlePull}
           />
-        )}
-        <IconButton
-          icon={busy === "pull" ? Spinner : ArrowDown}
-          label="Pull"
-          className="text-muted-foreground"
-          disabled={loading}
-          onClick={handlePull}
-        />
-        <IconButton
-          icon={busy === "push" ? Spinner : ArrowUp}
-          label="Push"
-          className="text-muted-foreground"
-          disabled={loading}
-          onClick={handlePush}
-        />
-        <IconButton
-          icon={busy === "refresh" || (loading && !busy) ? Spinner : RefreshCw}
-          label="Refresh"
-          className="text-muted-foreground"
-          disabled={loading}
-          onClick={handleRefresh}
-        />
-      </div>
+          <IconButton
+            icon={busy === "push" ? Spinner : ArrowUp}
+            label="Push"
+            className="text-muted-foreground"
+            disabled={loading}
+            onClick={handlePush}
+          />
+          <IconButton
+            icon={busy === "refresh" || (loading && !busy) ? Spinner : RefreshCw}
+            label="Refresh"
+            className="text-muted-foreground"
+            disabled={loading}
+            onClick={handleRefresh}
+          />
+        </div>
+      )}
     </div>
   );
 
@@ -890,11 +970,19 @@ function GitPanel({ projectPath }: { projectPath: string }) {
       {errorBanner}
       {sideBySide ? (
         <div className="flex min-h-0 flex-1 border-t border-border">
-          <div className="m-scroll border-r border-border" style={{ flex: "none", width: "min(24rem, 42%)" }}>
-            <div className="space-y-5 p-3">
-              {changes}
-              {commitForm}
-              {stashList}
+          <div className="flex min-h-0 flex-col border-r border-border" style={{ flex: "none", width: "min(24rem, 42%)" }}>
+            <RefreshScroll onRefresh={() => refresh(projectPath, { quiet: true })} style={{ paddingBottom: 0 }}>
+              <div className="space-y-5 p-3">
+                {changes}
+                {stashList}
+              </div>
+            </RefreshScroll>
+            <div
+              className="shrink-0 space-y-2 border-t border-border bg-card px-3 pt-3"
+              // Down to just above the home indicator, not the whole safe area above it.
+              style={{ paddingBottom: "max(calc(var(--m-bottom-inset) - 1.125rem), 0.75rem)" }}
+            >
+              {commitFields}
             </div>
           </div>
           <div className="m-scroll min-w-0">
@@ -912,7 +1000,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
           </div>
         </div>
       ) : (
-        <div className="m-scroll">
+        <RefreshScroll onRefresh={() => refresh(projectPath, { quiet: true })}>
           <div className="m-content space-y-5 px-3 pb-2 pt-1">
             {tab === "changes" ? (
               <>
@@ -924,7 +1012,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
               <History projectPath={projectPath} history={history} />
             )}
           </div>
-        </div>
+        </RefreshScroll>
       )}
       <BranchPicker projectPath={projectPath} branches={branches} />
     </>

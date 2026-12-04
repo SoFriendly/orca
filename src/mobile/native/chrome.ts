@@ -42,12 +42,24 @@ const EDGES = ["top", "right", "bottom", "left"] as const;
 let ready = false;
 let sheets = 0;
 
+/** One choice in a navigation button's system menu. */
+export interface NativeMenuItem {
+  id: string;
+  title: string;
+  sfSymbol?: string;
+  subtitle?: string;
+  destructive?: boolean;
+}
+
 interface NavButton {
   sfSymbol: string;
   anchor: "leading" | "trailing";
   label: string;
   tint?: string;
+  /** With a menu, a tap opens it and the choice goes to `select`. */
+  menu: NativeMenuItem[];
   click: () => void;
+  select: (itemId: string) => void;
   shown: boolean;
 }
 const buttons = new Map<string, NavButton>();
@@ -63,7 +75,12 @@ function syncButtons(show: boolean) {
         id,
         kind: "button",
         navigation: button.anchor,
-        props: { sfSymbol: button.sfSymbol, label: button.label, ...(button.tint ? { tint: button.tint } : {}) },
+        props: {
+          sfSymbol: button.sfSymbol,
+          label: button.label,
+          ...(button.tint ? { tint: button.tint } : {}),
+          ...(button.menu.length ? { menu: button.menu } : {}),
+        },
       }).catch(() => {});
     } else if (!show && button.shown) {
       button.shown = false;
@@ -149,15 +166,29 @@ export const selectNativeTab = (id: string) => {
   if (nativeChrome) selectTab(id).catch(() => {});
 };
 
-/** A button in the system navigation bar (or Duo's rail). No-op without native chrome. */
+/**
+ * A button in the system navigation bar (or Duo's rail). With `menu`, tapping it
+ * opens a system menu and the chosen item's id goes to `onSelect`. No-op without
+ * native chrome.
+ */
 export function useNativeButton(
   id: string,
-  options: { sfSymbol: string; anchor: "leading" | "trailing"; label: string; tint?: string },
-  onClick: () => void
+  options: {
+    sfSymbol: string;
+    anchor: "leading" | "trailing";
+    label: string;
+    tint?: string;
+    menu?: NativeMenuItem[];
+  },
+  onClick: () => void,
+  onSelect?: (itemId: string) => void
 ) {
   const click = useRef(onClick);
   click.current = onClick;
+  const select = useRef(onSelect);
+  select.current = onSelect;
   const { sfSymbol, anchor, label, tint } = options;
+  const menuKey = JSON.stringify(options.menu ?? []);
 
   useEffect(() => {
     if (!nativeChrome) return;
@@ -165,25 +196,44 @@ export function useNativeButton(
       listeningForButtons = true;
       onComponentEvent((event) => {
         if (event.event === "click") buttons.get(event.id)?.click();
+        else if (event.event === "select" && event.detail) buttons.get(event.id)?.select(event.detail);
       }).catch(() => {});
     }
-    buttons.set(id, { sfSymbol, anchor, label, tint, click: () => click.current(), shown: false });
+    buttons.set(id, {
+      sfSymbol,
+      anchor,
+      label,
+      tint,
+      menu: JSON.parse(menuKey),
+      click: () => click.current(),
+      select: (itemId) => select.current?.(itemId),
+      shown: false,
+    });
     syncButtons(sheets === 0);
     return () => {
       if (buttons.get(id)?.shown) removeComponent(id).catch(() => {});
       buttons.delete(id);
     };
-    // Symbol and tint changes are applied in place below.
+    // Symbol, tint and menu changes are applied in place below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, anchor, label]);
 
   useEffect(() => {
     const button = nativeChrome && buttons.get(id);
-    if (!button || (button.sfSymbol === sfSymbol && button.tint === tint)) return;
+    if (!button) return;
+    const sameLook = button.sfSymbol === sfSymbol && button.tint === tint;
+    const sameMenu = JSON.stringify(button.menu) === menuKey;
+    if (sameLook && sameMenu) return;
     button.sfSymbol = sfSymbol;
     button.tint = tint;
-    if (button.shown) updateComponent(id, { sfSymbol, ...(tint ? { tint } : {}) }).catch(() => {});
-  }, [id, sfSymbol, tint]);
+    button.menu = JSON.parse(menuKey);
+    if (!button.shown) return;
+    updateComponent(id, {
+      ...(sameLook ? {} : { sfSymbol, ...(tint ? { tint } : {}) }),
+      // An empty list clears the menu, so taps click again.
+      ...(sameMenu ? {} : { menu: button.menu }),
+    }).catch(() => {});
+  }, [id, sfSymbol, tint, menuKey]);
 }
 
 /** Call in anything that covers the screen: the native chrome steps aside for it. */
