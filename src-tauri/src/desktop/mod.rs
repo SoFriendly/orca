@@ -21,6 +21,7 @@ use uuid::Uuid;
 mod database;
 mod git;
 mod github;
+mod kitty_inline;
 mod portal;
 
 /// Create a `std::process::Command` that won't spawn a visible console window on Windows.
@@ -246,7 +247,7 @@ pub struct TerminalState {
     pub desktop_size: Option<(u16, u16)>,  // Last (cols, rows) owned by desktop
 }
 
-const MAX_OUTPUT_BUFFER_SIZE: usize = 100 * 1024; // 100KB buffer
+const MAX_OUTPUT_BUFFER_SIZE: usize = 4 * 1024 * 1024; // 4MB buffer so inline images survive attach replay
 
 // Terminal info for listing
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -752,6 +753,7 @@ fn spawn_terminal(
     println!("DEBUG spawn_terminal - starting reader thread for terminal {}", terminal_id);
     thread::spawn(move || {
         let mut buffer = [0u8; 16384]; // Larger buffer for better throughput
+        let mut kitty_inliner = kitty_inline::KittyFileInliner::new();
         let event_name = format!("terminal-output-{}", terminal_id);
         loop {
             match reader.read(&mut buffer) {
@@ -760,6 +762,10 @@ fn spawn_terminal(
                     break;
                 }
                 Ok(n) => {
+                    let processed = kitty_inliner.feed(&buffer[..n]);
+                    if processed.is_empty() {
+                        continue;
+                    }
                     // Buffer output and forward to phones if the portal is on. The
                     // buffer lock is held across the forward so a phone attaching
                     // right now gets each chunk once: in its replay or live.
@@ -767,18 +773,18 @@ fn spawn_terminal(
                     let forward = *state_for_read.portal_enabled.lock();
                     let portal = state_for_read.portal.lock();
                     let mut buf = output_buffer_clone.lock();
-                    buf.extend_from_slice(&buffer[..n]);
+                    buf.extend_from_slice(&processed);
                     if buf.len() > MAX_OUTPUT_BUFFER_SIZE {
                         let excess = buf.len() - MAX_OUTPUT_BUFFER_SIZE;
                         buf.drain(0..excess);
                     }
                     if let Some(portal) = portal.as_ref().filter(|_| forward) {
-                        portal::forward_terminal_output(portal, &terminal_id, &buffer[..n]);
+                        portal::forward_terminal_output(portal, &terminal_id, &processed);
                     }
                     drop(portal);
 
                     // Use base64 encoding for efficient transfer (much smaller than JSON array)
-                    let encoded = BASE64.encode(&buffer[..n]);
+                    let encoded = BASE64.encode(&processed);
                     // Emit to terminal-specific event (for desktop Terminal component)
                     let _ = handle.emit(&event_name, &encoded);
                     drop(buf);
@@ -2154,10 +2160,20 @@ fn reveal_in_file_manager(path: String) -> Result<(), String> {
     Ok(())
 }
 
+fn expand_tilde(path: &str) -> String {
+    if path == "~" || path.starts_with("~/") {
+        if let Ok(home) = get_home_dir() {
+            return format!("{}{}", home, &path[1..]);
+        }
+    }
+    path.to_string()
+}
+
 #[tauri::command]
 fn open_file_in_editor(path: String, line: Option<u32>, column: Option<u32>) -> Result<(), String> {
     use std::path::Path;
 
+    let path = expand_tilde(&path);
     let file_path = Path::new(&path);
     if !file_path.exists() {
         return Err(format!("File not found: {}", path));
@@ -3651,8 +3667,53 @@ fn detect_project_context(path: &std::path::Path) -> ProjectContext {
 
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path)
+    let resolved = expand_tilde(&path);
+    std::fs::read_to_string(&resolved)
         .map_err(|e| format!("Failed to read file: {}", e))
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Base64File {
+    mime: String,
+    base64: String,
+    size: usize,
+}
+
+#[tauri::command]
+fn read_file_base64(path: String) -> Result<Base64File, String> {
+    const MAX_BYTES: u64 = 15 * 1024 * 1024;
+    let resolved = expand_tilde(&path);
+    let meta = std::fs::metadata(&resolved).map_err(|e| format!("Failed to stat file: {}", e))?;
+    if !meta.is_file() {
+        return Err("Path is not a file".to_string());
+    }
+    if meta.len() > MAX_BYTES {
+        return Err(format!("File is too large ({:.1} MB)", meta.len() as f64 / (1024.0 * 1024.0)));
+    }
+    let bytes = std::fs::read(&resolved).map_err(|e| format!("Failed to read file: {}", e))?;
+    let ext = std::path::Path::new(&resolved)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "avif" => "image/avif",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+    .to_string();
+    Ok(Base64File {
+        mime,
+        size: bytes.len(),
+        base64: BASE64.encode(&bytes),
+    })
 }
 
 #[tauri::command]
@@ -4501,6 +4562,7 @@ pub fn run() {
             rename_file,
             save_clipboard_image,
             read_text_file,
+            read_file_base64,
             write_text_file,
             create_directory,
             watch_project_files,

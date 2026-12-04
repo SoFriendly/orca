@@ -5,6 +5,8 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { ImageAddon } from "@xterm/addon-image";
+import { KittyUnicodeAddon } from "@/lib/kittyUnicodeAddon";
+import { parseFileUri } from "@/lib/fileLinks";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { DELETE_INPUT_LINE } from "@/lib/terminalSessions";
@@ -139,6 +141,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
     url: string;
   } | null>(null);
   const hoveredWebLinkRef = useRef<string | null>(null);
+  const hoveredFileLinkRef = useRef<HoveredLinkInfo | null>(null);
 
   const onCwdChangeRef = useRef(onCwdChange);
   useEffect(() => { onCwdChangeRef.current = onCwdChange; }, [onCwdChange]);
@@ -162,7 +165,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
 
   // Context menu handlers
   const handleContextMenu = useCallback((e: MouseEvent) => {
-    const link = linkProviderRef.current?.getHoveredLink();
+    const link = hoveredFileLinkRef.current ?? linkProviderRef.current?.getHoveredLink();
     if (link) {
       e.preventDefault();
       setContextMenu({ x: e.clientX, y: e.clientY, link });
@@ -289,19 +292,47 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
         fontSize: 13, lineHeight: 1.2, cursorBlink: false, cursorStyle: "bar",
         allowProposedApi: true, allowTransparency: IS_MACOS, scrollback: 5000,
         fastScrollSensitivity: 5, smoothScrollDuration: 0,
-        // OSC 8 hyperlinks: the only way a URL stays one link when a TUI (Claude Code)
-        // hard-wraps it across rows. PTY sets FORCE_HYPERLINK=1 so programs emit them.
+        // OSC 8 hyperlinks: handles both web URLs and `file://` links (including #L10-L20).
         linkHandler: {
           activate: (e, uri) => {
-            if (IS_MACOS ? e.metaKey : e.ctrlKey) {
-              openUrl(uri).catch((err) => {
-                console.error("[Terminal] Failed to open URL:", uri, err);
-                navigator.clipboard.writeText(uri).catch(() => {});
+            if (!(IS_MACOS ? e.metaKey : e.ctrlKey)) return;
+            const file = parseFileUri(uri);
+            if (file) {
+              invoke("open_file_in_editor", {
+                path: file.path,
+                line: file.line ?? null,
+                column: file.column ?? null,
+              }).catch((err) => {
+                console.error("[Terminal] Failed to open file link:", file.path, err);
+                toast.error(`Could not open file: ${err}`);
+                invoke("reveal_in_file_manager", { path: file.path }).catch(() => {});
               });
+              return;
+            }
+            openUrl(uri).catch((err) => {
+              console.error("[Terminal] Failed to open URL:", uri, err);
+              navigator.clipboard.writeText(uri).catch(() => {});
+            });
+          },
+          hover: (_e, uri) => {
+            const file = parseFileUri(uri);
+            if (file) {
+              hoveredFileLinkRef.current = {
+                path: file.path,
+                fullPath: file.path,
+                line: file.line,
+                column: file.column,
+              };
+              hoveredWebLinkRef.current = null;
+            } else {
+              hoveredFileLinkRef.current = null;
+              hoveredWebLinkRef.current = uri;
             }
           },
-          hover: (_e, uri) => { hoveredWebLinkRef.current = uri; },
-          leave: () => { hoveredWebLinkRef.current = null; },
+          leave: () => {
+            hoveredFileLinkRef.current = null;
+            hoveredWebLinkRef.current = null;
+          },
         },
       });
 
@@ -330,7 +361,8 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
       }));
       terminal.loadAddon(new Unicode11Addon());
       terminal.unicode.activeVersion = "11";
-      terminal.loadAddon(new ImageAddon()); // Sixel, iTerm2 inline images (OSC 1337), Kitty graphics
+      terminal.loadAddon(new ImageAddon()); // Sixel, iTerm2 inline images (OSC 1337), direct Kitty graphics
+      terminal.loadAddon(new KittyUnicodeAddon()); // Kitty Unicode Placeholders (U=1 + U+10EEEE) for Claude & Antigravity
       terminal.open(container);
       const linkProvider = new FilePathLinkProvider(terminal, cwd, 100, (msg) => toast.error(msg));
       linkProviderRef.current = linkProvider;
@@ -489,10 +521,6 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
       // On Enter, read the terminal buffer line at the cursor and strip the prompt.
       // This works regardless of how input arrived (typed, pasted, shell history).
       const dataDisposable = terminal.onData((data) => {
-        // Swallow Kitty graphics replies. ImageAddon would answer Claude Code's support
-        // probe with OK, and Claude Code would then switch from the iTerm2 protocol to
-        // Kitty unicode placeholders, which the addon can't draw. Codex never asks.
-        if (data.startsWith("\x1b_G")) return;
         if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
         invoke("write_terminal", { id: activeId, data }).catch(() => {});
         if (isAssistant) return;

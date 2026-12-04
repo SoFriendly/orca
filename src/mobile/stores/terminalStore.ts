@@ -6,7 +6,7 @@ type OutputListener = (chunk: Uint8Array) => void;
 // Raw output lives outside React state: it arrives many times a second and
 // only the terminal view (xterm) needs it. Bytes, not strings, because a
 // chunk can end halfway through a UTF-8 character.
-const MAX_BUFFER_BYTES = 512 * 1024;
+const MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 const buffers = new Map<string, { chunks: Uint8Array[]; size: number }>();
 const listeners = new Map<string, Set<OutputListener>>();
 

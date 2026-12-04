@@ -287,23 +287,33 @@ fn watch_terminal(
     buffer: Option<&Mutex<Vec<u8>>>,
     replay: bool,
 ) {
+    const REPLAY_CHUNK_BYTES: usize = 256 * 1024;
     let buffered = buffer.map(|b| b.lock());
-    let replay_message = buffered.as_ref()
+    let replay_messages: Vec<String> = buffered
+        .as_ref()
         .filter(|data| replay && !data.is_empty())
-        .and_then(|data| serde_json::to_string(&json!({
-            "type": "terminal_output",
-            "id": new_id(),
-            "terminalId": terminal_id,
-            "encoding": "base64",
-            "data": BASE64.encode(&data[..]),
-        })).ok());
+        .map(|data| {
+            data.chunks(REPLAY_CHUNK_BYTES)
+                .filter_map(|chunk| {
+                    serde_json::to_string(&json!({
+                        "type": "terminal_output",
+                        "id": new_id(),
+                        "terminalId": terminal_id,
+                        "encoding": "base64",
+                        "data": BASE64.encode(chunk),
+                    }))
+                    .ok()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut clients = inner.clients.lock();
     for (id, client) in clients.iter_mut() {
         if client.device_id.is_none() || client_id.is_some_and(|c| c != *id) {
             continue;
         }
         if client.terminals.insert(terminal_id.to_string()) {
-            if let Some(text) = &replay_message {
+            for text in &replay_messages {
                 let _ = client.tx.send(text.clone());
             }
         }

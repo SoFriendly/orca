@@ -2,6 +2,22 @@
 
 All notable changes to Orca will be documented in this file.
 
+## [0.3.23]
+
+### New Features
+- **Inline Images on Desktop & iPhone (Claude, Codex & Antigravity)**: Added Kitty Unicode Placeholder support alongside Direct Kitty, iTerm2 and Sixel so Antigravity CLI, Claude Code and Codex all render inline images in both desktop and iPhone terminals. Local file-based Kitty image transfers are automatically inlined on the desktop so they appear remotely, replay buffers were expanded so images survive reconnects, and tapping any inline image on iPhone opens a zoomable viewer.
+- **Open Linked Files from the Terminal**: Tapping any `file://` link or file path (including `:line` and `#Lline` ranges) in the iPhone terminal now opens a file viewer sheet with line numbers, target-line highlighting, Markdown preview, image zoom, Copy, and Open on Desktop. On desktop, OSC 8 `file://` links, absolute paths, `~/` paths, `#L` line ranges and image links now open directly in your editor.
+- **Rename & Reorder Terminal Tabs on iPhone**: Press and hold assistant or shell tabs on the phone to drag them into a new order, or rename them directly (synced with desktop).
+- **Multi-Project Switcher & Default Project Tab on iPhone**: Keep multiple projects open, switch projects or branches from the header pills, choose which tab opens by default in Settings, and return to your last project and tab when reopening the app.
+
+### Improvements
+- **Matching Desktop Icons & Native iPhone Polish**: The phone tab bar now uses the same icons as desktop (Projects, Git, Assistant, Terminal) with live Git change badges, crisp pill borders, updated Light Mode accents, and no unnecessary OK dialogs after commits, clones, or creating repositories.
+- **Better Terminal Shortcuts Bar on iPhone**: Added the `alt` modifier key, matched Backspace and `⌘⌫` icon sizes to the rest of the bar, tightened spacing on iPhone and closed iPhone Duo to eliminate the gap on the left, and fixed horizontal swiping when a drag starts on Backspace.
+
+### Bug Fixes
+- **Desktop Terminal Text Bunching After Phone Use**: Fixed desktop terminals staying stuck at the phone's narrow width after viewing a session on iPhone (which required resizing the desktop window to reflow). The PTY now automatically restores to desktop dimensions when the phone switches tabs, locks, or disconnects, and reclaims desktop width on focus, click, or typing.
+- **Open Assistant Sessions Missing on iPhone**: Fixed live desktop assistant sessions—including Antigravity CLI and reopened or multi-folder workspaces—not appearing when opening the Assistant tab on iPhone.
+
 ## [0.3.20]
 
 ### New Features

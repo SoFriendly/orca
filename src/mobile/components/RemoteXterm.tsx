@@ -6,18 +6,27 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { createPortal } from "react-dom";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Command, Delete } from "lucide-react";
-import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
+import { Terminal as XTerm, type ILink, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { ImageAddon } from "@xterm/addon-image";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import "@xterm/xterm/css/xterm.css";
 import { cn } from "@/lib/utils";
 import { hslToHex } from "@/lib/colorUtils";
+import { KittyUnicodeAddon } from "@/lib/kittyUnicodeAddon";
+import { findFileLinksInLine, parseFileUri, resolveFilePath } from "@/lib/fileLinks";
 import { haptics, isIOS, keyTap } from "../lib/platform";
 import { useUiStore } from "../stores/uiStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { useThemeStore, type ResolvedTheme } from "../stores/themeStore";
+import {
+  FileViewerSheet,
+  InlineImageSheet,
+  type MobileFileTarget,
+  type MobileInlineImage,
+} from "./FileViewerSheet";
 
 const ANSI: Record<"dark" | "tokyo" | "light", ITheme> = {
   dark: {
@@ -356,18 +365,131 @@ function ArrowStick({ onArrow }: { onArrow: (data: string) => void }) {
   );
 }
 
+function isTerminalProbeReply(data: string): boolean {
+  return (
+    data.startsWith("\x1b_G") ||
+    data.startsWith("\x1bP>|") ||
+    data.startsWith("\x1b]1337;ReportCellSize=") ||
+    /^\x1b\[\?[\d;]+[cS]$/.test(data)
+  );
+}
+
+function bitmapToDataUrl(source: ImageBitmap | HTMLCanvasElement): string | null {
+  try {
+    if (source instanceof HTMLCanvasElement) return source.toDataURL("image/png");
+    const canvas = document.createElement("canvas");
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(source, 0, 0);
+    return canvas.toDataURL("image/png");
+  } catch {
+    return null;
+  }
+}
+
+function getTerminalCwd(terminalId: string): string {
+  const state = useConnectionStore.getState();
+  return (
+    state.remoteTerminals.find((t) => t.id === terminalId)?.cwd ||
+    state.activeProject?.path ||
+    ""
+  );
+}
+
+function getLogicalLine(term: XTerm, bufferRow: number): {
+  lines: string[];
+  startRow: number;
+  full: string;
+} | null {
+  const buf = term.buffer.active;
+  if (bufferRow < 0 || bufferRow >= buf.length) return null;
+  let startRow = bufferRow;
+  while (startRow > 0) {
+    const l = buf.getLine(startRow);
+    if (!l || !l.isWrapped) break;
+    startRow--;
+  }
+  const lines: string[] = [];
+  let row = startRow;
+  while (row < buf.length) {
+    const l = buf.getLine(row);
+    if (!l) break;
+    lines.push(l.translateToString(true));
+    row++;
+    const next = buf.getLine(row);
+    if (!next || !next.isWrapped) break;
+  }
+  return { lines, startRow, full: lines.join("") };
+}
+
+function getOsc8UriAtCell(term: XTerm, col: number, bufferRow: number): string | null {
+  try {
+    const core = (term as unknown as {
+      _core?: {
+        _bufferService?: {
+          buffer?: {
+            lines?: {
+              get?: (row: number) => {
+                getTrimmedLength: () => number;
+                hasContent: (c: number) => boolean;
+                loadCell: (c: number, cell: unknown) => {
+                  hasExtendedAttrs: () => boolean;
+                  extended?: { urlId?: number };
+                };
+              } | undefined;
+            };
+          };
+        };
+        _oscLinkService?: {
+          getLinkData?: (urlId: number) => { uri?: string } | undefined;
+        };
+      };
+    })._core;
+    const line = core?._bufferService?.buffer?.lines?.get?.(bufferRow);
+    if (!line || col < 0 || col >= line.getTrimmedLength()) return null;
+    const workCell = term.buffer.active.getNullCell();
+    const cell = line.loadCell(col, workCell);
+    const urlId = cell.hasExtendedAttrs() ? cell.extended?.urlId : 0;
+    if (!urlId) return null;
+    return core?._oscLinkService?.getLinkData?.(urlId)?.uri ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const PLAIN_URL_REGEX = /https?:\/\/[^\s<>"'`)\]}]+/g;
+
+function findPlainUrlAtOffset(text: string, offset: number): string | null {
+  PLAIN_URL_REGEX.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = PLAIN_URL_REGEX.exec(text)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (offset >= start && offset < end) {
+      return m[0].replace(/[.,;:!?]+$/, "");
+    }
+  }
+  return null;
+}
+
 const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   { terminalId, className, fontSize = 13, keyBar = true },
   ref
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
+  const imageAddonRef = useRef<ImageAddon | null>(null);
+  const kittyAddonRef = useRef<KittyUnicodeAddon | null>(null);
   const keyboardOpen = useUiStore((s) => s.keyboardOpen);
   const ctrl = useUiStore((s) => s.ctrl);
   const alt = useUiStore((s) => s.alt);
   const shift = useUiStore((s) => s.shift);
   const toggleModifier = useUiStore((s) => s.toggleModifier);
   const tapRef = useRef<{ x: number; y: number; at: number } | null>(null);
+  const [viewingFile, setViewingFile] = useState<MobileFileTarget | null>(null);
+  const [viewingImage, setViewingImage] = useState<MobileInlineImage | null>(null);
   const theme = useThemeStore((s) => s.resolved);
   const light = useThemeStore((s) => s.light);
   const customTheme = useThemeStore((s) => s.customTheme);
@@ -430,6 +552,16 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     const host = hostRef.current;
     if (!host || ready?.terminalId !== terminalId || ready.fontSize !== fontSize) return;
     const { resolved: t, light: l } = useThemeStore.getState();
+    const openUri = (uri: string) => {
+      const file = parseFileUri(uri);
+      if (file) {
+        haptics.selection();
+        setViewingFile(file);
+        return;
+      }
+      openUrl(uri).catch(() => {});
+    };
+
     const term = new XTerm({
       theme: terminalTheme(t, l),
       fontFamily: '"MesloLGS NF", "SF Mono", Menlo, monospace',
@@ -439,14 +571,73 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       scrollback: 5000,
       allowProposedApi: true,
       macOptionIsMeta: true,
+      linkHandler: {
+        activate: (_event, uri) => openUri(uri),
+      },
     });
     const fit = new FitAddon();
+    const imageAddon = new ImageAddon();
+    const kittyAddon = new KittyUnicodeAddon();
     term.loadAddon(fit);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
-    term.loadAddon(new WebLinksAddon((_event, uri) => openUrl(uri).catch(() => {})));
+    term.loadAddon(new WebLinksAddon((_event, uri) => openUri(uri)));
+    term.loadAddon(imageAddon);
+    term.loadAddon(kittyAddon);
     term.open(host);
+    // Answer XTVERSION so phone-spawned assistants also detect iTerm2 inline images.
+    term.parser.registerCsiHandler({ prefix: ">", final: "q" }, () => {
+      term.input("\x1bP>|iTerm2 3.6.0\x1b\\", false);
+      return true;
+    });
+    // Pointer/trackpad file link provider (touch taps are also handled in onPointerUp).
+    const fileLinkDisposable = term.registerLinkProvider({
+      provideLinks(bufferLineNumber, callback) {
+        const logical = getLogicalLine(term, bufferLineNumber - 1);
+        if (!logical || !logical.full.trim()) {
+          callback(undefined);
+          return;
+        }
+        const parsed = findFileLinksInLine(logical.full);
+        if (parsed.length === 0) {
+          callback(undefined);
+          return;
+        }
+        const cum: number[] = [0];
+        for (const l of logical.lines) cum.push(cum[cum.length - 1] + l.length);
+        const cwd = getTerminalCwd(terminalId);
+        const result: ILink[] = parsed.map((link) => {
+          let sLine = 0;
+          for (let i = logical.lines.length - 1; i >= 0; i--) {
+            if (link.startIndex >= cum[i]) { sLine = i; break; }
+          }
+          let eLine = 0;
+          for (let i = logical.lines.length - 1; i >= 0; i--) {
+            if (link.endIndex > cum[i]) { eLine = i; break; }
+          }
+          return {
+            range: {
+              start: { x: link.startIndex - cum[sLine] + 1, y: logical.startRow + sLine + 1 },
+              end: { x: link.endIndex - cum[eLine] + 1, y: logical.startRow + eLine + 1 },
+            },
+            text: link.text,
+            activate: () => {
+              haptics.selection();
+              setViewingFile({
+                path: resolveFilePath(link.path, cwd),
+                line: link.line,
+                endLine: link.endLine,
+                column: link.column,
+              });
+            },
+          };
+        });
+        callback(result);
+      },
+    });
     termRef.current = term;
+    imageAddonRef.current = imageAddon;
+    kittyAddonRef.current = kittyAddon;
 
     // Keep command casing while letting the phone keyboard correct words.
     const input = term.textarea;
@@ -517,8 +708,18 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     useConnectionStore.getState().attachTerminal(terminalId);
     const store = useTerminalStore.getState();
     const onData = term.onData((data) => {
-      if (data !== imeEcho) transmitRef.current(data);
+      if (data === imeEcho) {
+        imeEcho = undefined;
+        return;
+      }
       imeEcho = undefined;
+      // Avoid sending duplicate terminal capability replies when the desktop
+      // Terminal component owns this PTY and already answers probes.
+      const isPhoneOwned = Boolean(
+        useConnectionStore.getState().remoteTerminals.find((rt) => rt.id === terminalId)?.spawnedByPhone,
+      );
+      if (!isPhoneOwned && isTerminalProbeReply(data)) return;
+      transmitRef.current(data);
     });
 
     // Fit before replaying cursor-addressed output. A newly visible tab also
@@ -596,9 +797,12 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       observer.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       onData.dispose();
+      fileLinkDisposable.dispose();
       unsubscribe();
       term.dispose();
       termRef.current = null;
+      imageAddonRef.current = null;
+      kittyAddonRef.current = null;
     };
   }, [terminalId, fontSize, ready]);
 
@@ -642,20 +846,105 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
         }}
         onPointerUp={(e) => {
           // xterm takes over touch events for scrolling, so no click ever fires
-          // on a phone. A short, still touch is a tap: bring up the keyboard.
+          // on a phone. A short, still touch is a tap: check inline images &
+          // links at the tapped cell first, otherwise bring up the keyboard.
           const down = tapRef.current;
           tapRef.current = null;
           if (!down || e.timeStamp - down.at > 400) return;
           if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) return;
-          termRef.current?.focus();
+
+          const term = termRef.current;
+          if (!term) return;
+
+          // 1. Tap on a Kitty Unicode Placeholder image -> zoomable lightbox.
+          const kittyHit = kittyAddonRef.current?.getImageAtClientPoint(e.clientX, e.clientY);
+          if (kittyHit) {
+            const dataUrl = bitmapToDataUrl(kittyHit.bitmap);
+            if (dataUrl) {
+              haptics.selection();
+              setViewingImage({ dataUrl, width: kittyHit.width, height: kittyHit.height });
+              return;
+            }
+          }
+
+          // Compute exact tapped buffer cell (0-based col, bufferRow).
+          const screen = term.element?.querySelector(".xterm-screen") as HTMLElement | null;
+          if (screen && term.cols > 0 && term.rows > 0) {
+            const rect = screen.getBoundingClientRect();
+            const relX = e.clientX - rect.left;
+            const relY = e.clientY - rect.top;
+            if (relX >= 0 && relY >= 0 && relX <= rect.width && relY <= rect.height) {
+              const col = Math.min(term.cols - 1, Math.floor((relX / rect.width) * term.cols));
+              const viewRow = Math.min(term.rows - 1, Math.floor((relY / rect.height) * term.rows));
+              const bufferRow = term.buffer.active.viewportY + viewRow;
+
+              // 2. Tap on a direct Kitty / iTerm2 / Sixel image rendered by ImageAddon.
+              try {
+                const directImg = imageAddonRef.current?.getImageAtBufferCell(col, bufferRow);
+                if (directImg) {
+                  const dataUrl = bitmapToDataUrl(directImg);
+                  if (dataUrl) {
+                    haptics.selection();
+                    setViewingImage({ dataUrl, width: directImg.width, height: directImg.height });
+                    return;
+                  }
+                }
+              } catch {}
+
+              // 3. Tap on an OSC 8 hyperlink (`file://...` or web URL).
+              const oscUri = getOsc8UriAtCell(term, col, bufferRow);
+              if (oscUri) {
+                const parsed = parseFileUri(oscUri);
+                haptics.selection();
+                if (parsed) {
+                  setViewingFile(parsed);
+                } else {
+                  openUrl(oscUri).catch(() => {});
+                }
+                return;
+              }
+
+              // 4. Tap on a file path or plain URL in the logical line.
+              const logical = getLogicalLine(term, bufferRow);
+              if (logical && logical.full.trim()) {
+                let offset = col;
+                for (let i = 0; i < bufferRow - logical.startRow; i++) {
+                  offset += logical.lines[i]?.length ?? 0;
+                }
+                const plainUrl = findPlainUrlAtOffset(logical.full, offset);
+                if (plainUrl) {
+                  haptics.selection();
+                  openUrl(plainUrl).catch(() => {});
+                  return;
+                }
+                const fileLinks = findFileLinksInLine(logical.full);
+                const hit = fileLinks.find((l) => offset >= l.startIndex && offset < l.endIndex);
+                if (hit) {
+                  haptics.selection();
+                  const cwd = getTerminalCwd(terminalId);
+                  setViewingFile({
+                    path: resolveFilePath(hit.path, cwd),
+                    line: hit.line,
+                    endLine: hit.endLine,
+                    column: hit.column,
+                  });
+                  return;
+                }
+              }
+            }
+          }
+
+          term.focus();
         }}
       />
+      <FileViewerSheet file={viewingFile} onClose={() => setViewingFile(null)} />
+      <InlineImageSheet image={viewingImage} onClose={() => setViewingImage(null)} />
       {keyBar && (
         // Three glass capsules: the sticky modifiers, the keys a phone keyboard
         // buries (this one scrolls sideways and fades out at its ends), and
         // the arrow stick with hide-keyboard.
         <div className="m-capsule-bar flex shrink-0 items-center gap-2 px-2 py-1.5">
-          <div className="m-capsule m-capsule-right shrink-0">
+          <div className="m-capsule shrink-0">
             <button
               {...keyTap(() => {
                 haptics.selection();
