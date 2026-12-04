@@ -1,6 +1,11 @@
 #!/bin/bash
 set -e
 
+# The build tools before us (node/pnpm) can leave the terminal in non-blocking
+# mode, which makes a large `echo` fail with EAGAIN and kills this script under
+# set -e. Put stdin/stdout/stderr back into blocking mode.
+perl -MFcntl -e 'for (*STDIN, *STDOUT, *STDERR) { my $f = fcntl($_, F_GETFL, 0); fcntl($_, F_SETFL, $f & ~O_NONBLOCK) if defined $f }' || true
+
 # Load environment variables from .env.local if it exists
 if [ -f .env.local ]; then
   export $(cat .env.local | grep -v '^#' | xargs)
