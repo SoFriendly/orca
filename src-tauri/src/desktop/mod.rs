@@ -3112,6 +3112,11 @@ struct NltProgressEvent {
 
 // Portal commands
 #[tauri::command]
+fn keep_portal_window(window: tauri::Window, state: tauri::State<'_, Arc<AppState>>) -> bool {
+    window.label() == "main" && *state.portal_enabled.lock()
+}
+
+#[tauri::command]
 fn set_portal_enabled(enabled: bool, state: tauri::State<Arc<AppState>>) {
     *state.portal_enabled.lock() = enabled;
 }
@@ -4312,9 +4317,18 @@ pub fn run() {
         file_watchers: Mutex::new(HashMap::new()),
         portal: Mutex::new(None),
     });
-    let state_for_window_event = state.clone();
     let state_for_portal = state.clone();
 
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        // The main webview handles phone commands even while its window is hidden.
+        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+            main.background_throttling = Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        }
+        context
+    };
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_plugin_system_components::init());
@@ -4452,6 +4466,7 @@ pub fn run() {
             scan_project_context,
             ai_shell_command,
             // Portal
+            keep_portal_window,
             set_portal_enabled,
             get_portal_config,
             portal_enable,
@@ -4583,21 +4598,15 @@ pub fn run() {
                 _ => {}
             }
         })
-        .on_window_event(move |window, event| {
-            // Only minimize to tray for the main window when portal mode is enabled
+        .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    let portal_enabled = *state_for_window_event.portal_enabled.lock();
-                    if portal_enabled {
-                        // Hide the main window instead of closing it (tray mode)
-                        let _ = window.hide();
-                        api.prevent_close();
-                    }
+                if keep_portal_window(window.clone(), window.state()) {
+                    api.prevent_close();
+                    let _ = window.hide();
                 }
-                // Secondary windows and non-portal mode close normally
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app_handle, _event| {
             // Handle dock icon click on macOS when no windows are visible
@@ -4605,7 +4614,6 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { has_visible_windows, .. } = &_event {
                 if !has_visible_windows {
                     if let Some(window) = _app_handle.get_webview_window("main") {
-                        let _ = window.emit("navigate-home", ());
                         let _ = window.show();
                         let _ = window.set_focus();
                     }

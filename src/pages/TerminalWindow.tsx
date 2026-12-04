@@ -1,3 +1,4 @@
+import { onTerminalWindowClose } from "@/lib/closeTerminalWindow";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -50,11 +51,7 @@ export default function TerminalWindow() {
 
   // Kill terminal session when window is closed
   useEffect(() => {
-    const unlisten = getCurrentWindow().onCloseRequested(() => {
-      if (terminalIdRef.current) {
-        invoke("kill_terminal", { id: terminalIdRef.current }).catch(() => {});
-      }
-    });
+    const unlisten = onTerminalWindowClose(() => terminalIdRef.current ? [terminalIdRef.current] : []);
     return () => { unlisten.then(fn => fn()); };
   }, []);
 

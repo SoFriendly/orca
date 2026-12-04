@@ -18,13 +18,6 @@ function App() {
   const navigate = useNavigate();
   const { projects, addProject, updateProject } = useProjectStore();
 
-  useEffect(() => {
-    const unlisten = listen("navigate-home", () => {
-      navigate("/");
-    });
-    return () => { unlisten.then((fn) => fn()); };
-  }, [navigate]);
-
   // Handle Cmd+N / File > New Window
   useEffect(() => {
     const isMacOS = navigator.platform.toUpperCase().includes("MAC");

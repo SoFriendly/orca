@@ -1,3 +1,4 @@
+import { onTerminalWindowClose } from "@/lib/closeTerminalWindow";
 import { belongsToProject, type TerminalSession } from "@/lib/terminalSessions";
 import { useEffect, useLayoutEffect, useState, useRef, useCallback, type WheelEvent } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -405,7 +406,7 @@ export default function ProjectPage() {
 
   // Kill all terminal sessions when the window is closed
   useEffect(() => {
-    const unlisten = getCurrentWindow().onCloseRequested(() => {
+    const unlisten = onTerminalWindowClose(() => {
       const ids: string[] = [];
       terminalTabs.forEach(tab => {
         if (tab.terminalId) ids.push(tab.terminalId);
@@ -413,9 +414,7 @@ export default function ProjectPage() {
       if (utilityTerminalId && utilityTerminalId !== "closed") {
         ids.push(utilityTerminalId);
       }
-      if (ids.length > 0) {
-        invoke("kill_terminals", { ids }).catch(() => {});
-      }
+      return ids;
     });
     return () => { unlisten.then(fn => fn()); };
   }, [terminalTabs, utilityTerminalId]);
