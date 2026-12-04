@@ -10,6 +10,7 @@ Orca combines a simplified git interface with a full terminal environment, so yo
 - **Simplified git** — No staging, stashing, or complex workflows. Just commit and push.
 - **AI commit messages** — Automatically generate commit messages from your changes
 - **Cross-platform** — macOS, Windows, and Linux
+- **On your phone** — Orca for iPhone is a remote for Orca on your computer: review and commit changes, run your assistant and use a terminal from anywhere, over Tailscale
 
 ## Requirements
 
@@ -26,6 +27,18 @@ Get the latest release:
 - **macOS:** [Orca.dmg](https://releases.chell.app/orca-latest.dmg)
 - **Linux:** [AppImage](https://releases.chell.app/orca-latest.AppImage) | [.deb](https://releases.chell.app/orca-latest.deb)
 - **Windows:** [Installer](https://releases.chell.app/orca-latest.exe) | [MSI](https://releases.chell.app/orca-latest.msi)
+
+## Orca on your phone
+
+The iPhone app is the same Orca, built for iOS. It does not run git or a terminal itself; it drives Orca on your computer. The two talk directly over your [Tailscale](https://tailscale.com) network, so there is no account to create and nothing in between.
+
+1. Sign in to Tailscale on your computer and on your phone.
+2. In Orca on your computer, open **Settings → Remote Portal** and turn it on.
+3. Open Orca on your phone and scan the QR code (or type the address and passphrase shown beside it).
+
+From the phone you can open any project the desktop knows, see changed files and diffs, commit (with AI commit messages), pull and push, switch and create branches, browse history, undo or revert commits, stash, clone or create repositories, launch Claude Code, Codex and other assistants, and use a full terminal, including terminals already open on the desktop. You can pair several computers and switch between them. On iPhone Duo the tab bar becomes a side rail and wide screens show two panes.
+
+Only devices on your tailnet can reach the portal, and each one must be paired with the passphrase before it can do anything. Unlink a phone, or change the passphrase to unlink them all, in the same settings screen. Keep Orca running on the computer; with the portal on, closing its window leaves it running in the background.
 
 ## Development
 

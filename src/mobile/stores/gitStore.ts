@@ -1,0 +1,124 @@
+import { create } from "zustand";
+import type { GitStatus, FileDiff, Branch, Commit, Stash } from "@/types";
+import { useConnectionStore } from "./connectionStore";
+
+interface GitStore {
+  status: GitStatus | null;
+  diffs: FileDiff[];
+  branches: Branch[];
+  history: Commit[];
+  stashes: Stash[];
+  loading: boolean;
+  error: string | null;
+  showBranchPicker: boolean;
+
+  setShowBranchPicker: (show: boolean) => void;
+  toggleBranchPicker: () => void;
+  reset: () => void;
+  /** `quiet` refreshes in place, without the loading state (file-watcher updates). */
+  refresh: (projectPath: string, options?: { quiet?: boolean }) => Promise<void>;
+  commit: (projectPath: string, message: string, files?: string[]) => Promise<void>;
+  discardFile: (projectPath: string, filePath: string) => Promise<void>;
+  checkoutBranch: (projectPath: string, branch: string) => Promise<void>;
+  createBranch: (projectPath: string, name: string) => Promise<void>;
+  pull: (projectPath: string) => Promise<void>;
+  push: (projectPath: string) => Promise<void>;
+  stashSave: (projectPath: string, message?: string) => Promise<void>;
+  stashPop: (projectPath: string, index: number) => Promise<void>;
+  stashDrop: (projectPath: string, index: number) => Promise<void>;
+  undoLastCommit: (projectPath: string) => Promise<void>;
+  revertCommit: (projectPath: string, commitId: string) => Promise<void>;
+  generateCommitMessage: (diffs: FileDiff[]) => Promise<{ subject: string; description: string }>;
+  /** The files one commit changed. Read-only, so it leaves the store alone. */
+  getCommitDiff: (projectPath: string, commitId: string) => Promise<FileDiff[]>;
+}
+
+const invoke = <T,>(command: string, params?: Record<string, unknown>) =>
+  useConnectionStore.getState().invoke<T>(command, params);
+
+const message = (err: unknown, fallback: string) =>
+  err instanceof Error ? err.message : typeof err === "string" ? err : fallback;
+
+const EMPTY = { status: null, diffs: [], branches: [], history: [], stashes: [] };
+
+export const useGitStore = create<GitStore>((set, get) => {
+  // Run a desktop git command, then reload. `busy` shows the loading state;
+  // `rethrow` lets the screen show its own alert.
+  const run = async (
+    projectPath: string,
+    command: string,
+    params: Record<string, unknown>,
+    fallback: string,
+    { busy = true, rethrow = true } = {}
+  ) => {
+    if (busy) set({ loading: true, error: null });
+    try {
+      await invoke(command, { repoPath: projectPath, ...params });
+      await get().refresh(projectPath, { quiet: !busy });
+    } catch (err) {
+      set({ loading: false, error: message(err, fallback) });
+      if (rethrow) throw err;
+    }
+  };
+
+  return {
+    ...EMPTY,
+    loading: false,
+    error: null,
+    showBranchPicker: false,
+
+    setShowBranchPicker: (show) => set({ showBranchPicker: show }),
+    toggleBranchPicker: () => set((state) => ({ showBranchPicker: !state.showBranchPicker })),
+    reset: () => set({ ...EMPTY, loading: false, error: null, showBranchPicker: false }),
+
+    refresh: async (projectPath, { quiet = false } = {}) => {
+      if (!quiet) set({ loading: true, error: null });
+      try {
+        const [status, diffs, branches, history, stashes] = await Promise.all([
+          invoke<GitStatus>("get_status", { repoPath: projectPath }),
+          invoke<FileDiff[]>("get_diff", { repoPath: projectPath }),
+          invoke<Branch[]>("get_branches", { repoPath: projectPath }),
+          invoke<Commit[]>("get_history", { repoPath: projectPath, limit: 50 }),
+          invoke<Stash[]>("stash_list", { repoPath: projectPath }),
+        ]);
+        set({ status, diffs, branches, history, stashes, loading: false, error: null });
+      } catch (err) {
+        set({ loading: false, error: message(err, "Failed to refresh git status") });
+      }
+    },
+
+    commit: (projectPath, commitMessage, files) =>
+      run(projectPath, "commit", { message: commitMessage, files }, "Failed to commit"),
+    discardFile: (projectPath, filePath) =>
+      run(projectPath, "discard_file", { filePath }, "Failed to discard file", { busy: false, rethrow: false }),
+    checkoutBranch: (projectPath, branch) =>
+      run(projectPath, "checkout_branch", { branch }, "Failed to checkout branch"),
+    createBranch: (projectPath, name) =>
+      run(projectPath, "create_branch", { name }, "Failed to create branch", { busy: false }),
+    pull: (projectPath) => run(projectPath, "pull_remote", { remote: "origin" }, "Failed to pull"),
+    push: (projectPath) => run(projectPath, "push_remote", { remote: "origin" }, "Failed to push"),
+    stashSave: (projectPath, stashMessage) =>
+      run(projectPath, "stash_save", { message: stashMessage || null }, "Failed to stash changes"),
+    stashPop: (projectPath, index) => run(projectPath, "stash_pop", { index }, "Failed to pop stash"),
+    stashDrop: (projectPath, index) => run(projectPath, "stash_drop", { index }, "Failed to drop stash"),
+    undoLastCommit: (projectPath) => run(projectPath, "undo_last_commit", {}, "Failed to undo commit"),
+    revertCommit: (projectPath, commitId) =>
+      run(projectPath, "revert_commit", { commitId }, "Failed to revert commit"),
+
+    getCommitDiff: (projectPath, commitId) =>
+      invoke<FileDiff[]>("get_commit_diff", { repoPath: projectPath, commitId }),
+
+    // The desktop adds its own AI provider and key; none of that lives on the phone.
+    generateCommitMessage: async (diffs) => {
+      try {
+        const result = await invoke<{ subject: string; description?: string }>(
+          "generate_commit_message",
+          { diffs }
+        );
+        return { subject: result.subject, description: result.description || "" };
+      } catch (err) {
+        throw new Error(message(err, "Failed to generate commit message"));
+      }
+    },
+  };
+});

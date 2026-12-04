@@ -232,15 +232,6 @@ export interface LinkedDevice {
   lastSeen: number;
 }
 
-export interface PortalSession {
-  deviceId: string;
-  deviceName: string;
-  pairingCode: string;
-  pairingPassphrase: string;
-  linkedDevices: LinkedDevice[];
-  isConnected: boolean;
-}
-
 export interface Note {
   id: string;
   title: string;

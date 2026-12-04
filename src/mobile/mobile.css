@@ -1,0 +1,284 @@
+/* The phone app. Loaded only there (see main.tsx); desktop never sees these rules. */
+
+@layer base {
+  /* The phone's own palettes, as the old Orca Portal app had them. Light is :root. */
+  html.orca-mobile {
+    --background: 0 0% 100%;
+    --foreground: 222.2 84% 4.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 84% 4.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 84% 4.9%;
+    --primary: 222.2 47.4% 11.2%;
+    --primary-foreground: 210 40% 98%;
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 222.2 84% 4.9%;
+    --radius: 0.625rem;
+    --success: 142 76% 36%;
+    --warning: 41 96% 40%;
+    --info: 217 91% 60%;
+    --ai: 262 83% 58%;
+    --terminal: 142 76% 36%;
+  }
+
+  /* Orca Purple */
+  html.orca-mobile.dark {
+    --background: 250 12% 7%;
+    --foreground: 0 0% 90%;
+    --card: 250 10% 9%;
+    --card-foreground: 0 0% 90%;
+    --popover: 250 10% 9%;
+    --popover-foreground: 0 0% 90%;
+    --primary: 252 56% 57%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 250 8% 12%;
+    --secondary-foreground: 0 0% 90%;
+    --muted: 250 6% 15%;
+    --muted-foreground: 0 0% 55%;
+    --accent: 250 6% 15%;
+    --accent-foreground: 0 0% 90%;
+    --destructive: 0 62.8% 50%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 250 6% 18%;
+    --input: 250 6% 18%;
+    --ring: 252 56% 57%;
+    --success: 142 71% 45%;
+    --warning: 48 96% 53%;
+    --info: 217 91% 60%;
+    --ai: 255 92% 76%;
+    --terminal: 142 69% 58%;
+  }
+
+  /* Orca Indigo */
+  html.orca-mobile.tokyo {
+    --background: 228 18% 12%;
+    --foreground: 225 27% 88%;
+    --card: 228 18% 14%;
+    --card-foreground: 225 27% 88%;
+    --popover: 228 18% 14%;
+    --popover-foreground: 225 27% 88%;
+    --primary: 252 56% 57%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 228 18% 18%;
+    --secondary-foreground: 225 27% 88%;
+    --muted: 228 18% 20%;
+    --muted-foreground: 225 15% 55%;
+    --accent: 228 18% 20%;
+    --accent-foreground: 225 27% 88%;
+    --destructive: 353 80% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 228 18% 22%;
+    --input: 228 18% 22%;
+    --ring: 252 56% 57%;
+    --success: 80 64% 50%;
+    --warning: 40 84% 65%;
+    --info: 217 91% 75%;
+    --ai: 261 85% 78%;
+    --terminal: 89 51% 61%;
+  }
+
+  /* A desktop custom theme carries no semantic colours; borrow the dark set. */
+  html.orca-mobile.custom {
+    --radius: 0.625rem;
+    --success: 142 71% 45%;
+    --warning: 48 96% 53%;
+    --info: 217 91% 60%;
+    --ai: 255 92% 76%;
+    --terminal: 142 69% 58%;
+  }
+
+  /* Desktop makes the page transparent for window vibrancy; a phone wants a solid one. */
+  html.orca-mobile,
+  html.orca-mobile body,
+  html.orca-mobile #root {
+    background: hsl(var(--background));
+    width: 100%;
+    overflow: hidden;
+  }
+  html.orca-mobile,
+  html.orca-mobile #root {
+    height: 100%;
+  }
+
+  html.orca-mobile {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    overscroll-behavior: none;
+  }
+
+  /* The body is pinned to the visual viewport (see trackViewport): when the
+     keyboard opens iOS both shrinks that viewport and scrolls the page under
+     it, and the app has to follow or it slides off the top. */
+  html.orca-mobile body {
+    position: fixed;
+    top: var(--app-top, 0px);
+    left: 0;
+    right: 0;
+    height: var(--app-height, 100%);
+    box-sizing: border-box;
+    animation: none;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    /* Clear the status bar, home indicator and (in landscape) the sensor housing. */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+
+  /* UIKit reports everything its chrome covers, including the status area and
+     iPhone Duo's side rail; take whichever of that and the safe area is larger. */
+  html.orca-mobile.native-adaptive body {
+    padding-top: max(env(safe-area-inset-top), var(--native-inset-top, 0px));
+    padding-right: max(env(safe-area-inset-right), var(--native-inset-right, 0px));
+    padding-left: max(env(safe-area-inset-left), var(--native-inset-left, 0px));
+  }
+
+  /* iOS zooms the page when a focused field's text is under 16px. */
+  html.orca-mobile input,
+  html.orca-mobile textarea,
+  html.orca-mobile select {
+    font-size: 16px;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  html.orca-mobile .selectable,
+  html.orca-mobile .selectable * {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
+/* The app fills the body, which tracks the visual viewport. */
+.m-app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* A screen's scrolling area. The bottom pad clears the tab bar (native or HTML)
+   or, with the keyboard up, nothing at all. */
+.m-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  padding-bottom: var(--m-bottom-pad);
+}
+
+html.orca-mobile {
+  --m-bottom-inset: env(safe-area-inset-bottom);
+  --m-bottom-pad: calc(var(--m-bottom-inset) + 1rem);
+}
+html.orca-mobile.native-adaptive {
+  --m-bottom-inset: max(env(safe-area-inset-bottom), var(--native-inset-bottom, 0px));
+}
+/* The HTML tab bar sits below the content and pads for the home indicator itself. */
+html.orca-mobile.html-chrome {
+  --m-bottom-inset: 0px;
+}
+html.orca-mobile.keyboard-open {
+  --m-bottom-inset: 0px;
+}
+
+/* Fixed-height screens (terminals) reserve the same space as padding. */
+.m-bottom-inset {
+  padding-bottom: var(--m-bottom-inset);
+}
+
+/* A screen's own bar content (project and branch). On a regular iPhone UIKit's
+   buttons float at the two top corners of the page, level with this row, so it
+   sits between them; on iPhone Duo they are in the side rail and it starts at
+   the edge as usual. */
+html.orca-mobile.native-adaptive:not(.native-rail) .m-native-bar {
+  justify-content: center;
+  padding-left: 4rem;
+  padding-right: 4rem;
+}
+
+/* Wide layouts: an unfolded iPhone Duo, a tablet, a phone on its side. */
+.m-content {
+  width: 100%;
+  max-width: 44rem;
+  margin: 0 auto;
+}
+
+.m-pressable {
+  transition: opacity 0.12s, background-color 0.12s;
+}
+.m-pressable:active {
+  opacity: 0.6;
+}
+
+@keyframes m-sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+@keyframes m-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes m-pop-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+/* Edge to edge, a sheet keeps clear of the sensor housing in landscape. As a
+   centred card on a wide display it is nowhere near the edges. */
+.m-sheet-panel {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+@media (min-width: 40rem) {
+  .m-sheet-panel {
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+.m-sheet-backdrop { animation: m-fade-in 0.18s ease-out; }
+.m-sheet-panel { animation: m-sheet-up 0.26s cubic-bezier(0.32, 0.72, 0, 1); }
+.m-dialog-panel { animation: m-pop-in 0.16s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .m-sheet-backdrop, .m-sheet-panel, .m-dialog-panel { animation: none; }
+}
+
+/* Semantic colours as utilities (the desktop Tailwind config doesn't define them). */
+.text-success { color: hsl(var(--success)); }
+.text-warning { color: hsl(var(--warning)); }
+.text-info { color: hsl(var(--info)); }
+.text-ai { color: hsl(var(--ai)); }
+.text-terminal { color: hsl(var(--terminal)); }
+.bg-success { background-color: hsl(var(--success)); }
+.bg-success-soft { background-color: hsl(var(--success) / 0.12); }
+.bg-warning-soft { background-color: hsl(var(--warning) / 0.12); }
+.bg-info-soft { background-color: hsl(var(--info) / 0.12); }
+.bg-ai-soft { background-color: hsl(var(--ai) / 0.12); }
+.bg-destructive-soft { background-color: hsl(var(--destructive) / 0.12); }
+.border-success { border-color: hsl(var(--success)); }
+
+/* xterm in the phone app: no desktop padding, and the page never scrolls under it. */
+html.orca-mobile .xterm { padding: 4px 6px; height: 100%; }
+html.orca-mobile .xterm .xterm-screen { padding: 0; }
+html.orca-mobile .xterm .xterm-viewport { overscroll-behavior: contain; }
+
+/* QR scanning: the camera preview sits behind the webview, so everything but
+   the scanner overlay gets out of its way. */
+html.orca-mobile.scanning,
+html.orca-mobile.scanning body,
+html.orca-mobile.scanning #root {
+  background: transparent;
+}
+html.orca-mobile.scanning body > *:not(.scanner-overlay) {
+  visibility: hidden;
+}

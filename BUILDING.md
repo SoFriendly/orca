@@ -96,6 +96,37 @@ Outputs:
 - `src-tauri/target/release/bundle/msi/*.msi`
 - `src-tauri/target/release/bundle/nsis/*.exe`
 
+### iOS
+
+The phone app is the same crate and the same frontend, compiled for iOS. `src-tauri/src/lib.rs` picks the desktop or the phone half at compile time, and `src/main.tsx` loads the matching UI (`src/mobile/` on a phone).
+
+Needs Xcode, CocoaPods, XcodeGen (`brew install xcodegen`) and the Rust iOS targets:
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+```
+
+The Xcode project is checked in under `src-tauri/gen/apple/`. Settings that belong in `Info.plist` go in `src-tauri/Info.ios.plist`, and iOS-only Tauri config in `src-tauri/tauri.ios.conf.json`; both are merged in at build time.
+
+```bash
+# Run in a simulator with hot reload
+pnpm tauri ios dev "iPhone Duo"
+
+# Build a simulator app without running it
+pnpm tauri ios build --debug --target aarch64-sim
+xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Orca.app
+xcrun simctl launch booted com.sofriendly.orca
+
+# Build for a device or TestFlight (needs signing for team 2H66PPM438)
+pnpm tauri ios build
+```
+
+To try it end to end, run the desktop app (`pnpm tauri dev`), turn on **Settings → Remote Portal**, and in the simulator choose **Connect Desktop → Enter Address Instead**. The simulator shares the Mac's network, so the Mac's own Tailscale address works.
+
+The tab bar and navigation buttons are drawn by UIKit through [our fork of tauri-plugin-system-components](https://github.com/itsthisjustin/tauri-plugin-system-components), which is what turns them into a side rail on iPhone Duo. The plugin is pinned by commit in `src-tauri/Cargo.toml`, and its JavaScript half is vendored at `src/mobile/native/systemComponents.ts`; update both together.
+
+CI does not build the iOS app.
+
 ## CI/CD Workflow
 
 The GitHub Actions workflow (`.github/workflows/build.yml`) automates building for all platforms.

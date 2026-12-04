@@ -1,35 +1,16 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import App from "./App";
 import "@/index.css";
-import { setupPortalEventListeners, setupGitChangeForwarding } from "@/stores/portalStore";
 
-// Initialize portal event listeners (connection state, commands from mobile)
-setupPortalEventListeners();
+// One app, two shapes: the full client on a computer, a remote for it on a phone.
+// Each is loaded on demand so neither carries the other's code at startup.
+const isPhone =
+  /iPhone|iPad|iPod|Android/.test(navigator.userAgent) ||
+  // iPadOS calls itself a Mac.
+  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
-// Initialize git file change forwarding to mobile devices
-setupGitChangeForwarding();
+const root = document.getElementById("root") as HTMLElement;
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
-  </React.StrictMode>,
-);
-
-// Show window after content is ready
-const showWindow = async () => {
-  try {
-    const window = getCurrentWindow();
-    await window.show();
-    await window.setFocus();
-  } catch (e) {
-    console.error("Failed to show window:", e);
-  }
-};
-
-// Small delay to ensure content is painted
-setTimeout(showWindow, 100);
+if (isPhone) {
+  import("@/mobile").then(({ startMobileApp }) => startMobileApp(root));
+} else {
+  import("@/desktop").then(({ startDesktopApp }) => startDesktopApp(root));
+}

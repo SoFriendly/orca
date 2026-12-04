@@ -1,7 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for all windows",
+  "description": "Capability for all desktop windows",
+  "platforms": ["macOS", "windows", "linux"],
   "windows": ["*"],
   "permissions": [
     "core:default",

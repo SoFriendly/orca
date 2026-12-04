@@ -8,7 +8,6 @@ import {
   Trash2,
   Copy,
   Check,
-  ExternalLink,
   Settings2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -65,46 +64,57 @@ function formatTimestamp(timestamp: number): string {
 export function RemotePortalSettings() {
   const {
     isEnabled,
-    isConnected,
-    relayUrl,
+    isListening,
+    connectedClients,
+    port,
+    tailscaleIp,
+    tailscaleName,
     error,
     deviceName,
-    pairingCode,
     pairingPassphrase,
     linkedDevices: linkedDevicesRaw,
     enable,
     disable,
-    setRelayUrl,
+    setPort,
     regeneratePairingCode,
     removeDevice,
     setDeviceName,
+    syncFromBackend,
   } = usePortalStore();
 
   // Backend events can momentarily deliver no device list; never let that crash the app
   const linkedDevices = linkedDevicesRaw ?? [];
-  const [localRelayUrl, setLocalRelayUrl] = useState(relayUrl);
+  const [localPort, setLocalPort] = useState(String(port));
   const [localDeviceName, setLocalDeviceName] = useState(deviceName);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    setLocalRelayUrl(relayUrl);
-  }, [relayUrl]);
+    setLocalPort(String(port));
+  }, [port]);
 
   useEffect(() => {
     setLocalDeviceName(deviceName);
   }, [deviceName]);
 
-  // Generate QR code data
+  // Tailscale may have come up (or gone down) since the app started.
+  useEffect(() => {
+    syncFromBackend();
+  }, [syncFromBackend]);
+
+  const address = tailscaleIp ? `${tailscaleIp}${port === 47821 ? "" : `:${port}`}` : "";
+
+  // The phone connects to the tailnet IP: it never changes and needs no DNS.
   const qrData = useMemo(() => {
     return JSON.stringify({
       type: "orca-portal",
-      version: 1,
-      relay: relayUrl,
+      version: 2,
+      host: tailscaleIp,
+      port,
       passphrase: pairingPassphrase,
       desktopName: deviceName,
     });
-  }, [relayUrl, pairingPassphrase, deviceName]);
+  }, [tailscaleIp, port, pairingPassphrase, deviceName]);
 
   const handleCopyPassphrase = () => {
     navigator.clipboard.writeText(pairingPassphrase);
@@ -113,9 +123,17 @@ export function RemotePortalSettings() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleSaveRelayUrl = () => {
-    setRelayUrl(localRelayUrl);
-    toast.success("Relay URL updated");
+  const portNumber = Number(localPort);
+  const portValid = Number.isInteger(portNumber) && portNumber >= 1024 && portNumber <= 65535;
+
+  const handleSavePort = () => {
+    setPort(portNumber);
+    toast.success("Port updated");
+  };
+
+  const handleCopyAddress = () => {
+    navigator.clipboard.writeText(address);
+    toast.success("Address copied to clipboard");
   };
 
   const handleSaveDeviceName = () => {
@@ -160,20 +178,27 @@ export function RemotePortalSettings() {
           <div
             className={cn(
               "flex items-center gap-2 px-3 py-2 rounded-lg text-sm",
-              isConnected
+              isListening && tailscaleIp
                 ? "bg-green-500/10 text-green-500"
                 : "bg-yellow-500/10 text-yellow-500"
             )}
           >
-            {isConnected ? (
+            {isListening && tailscaleIp ? (
               <>
                 <Wifi className="h-4 w-4" />
-                Connected to relay server
+                {connectedClients > 0
+                  ? `${connectedClients} ${connectedClients === 1 ? "device" : "devices"} connected`
+                  : `Ready on ${tailscaleName || tailscaleIp}`}
+              </>
+            ) : isListening ? (
+              <>
+                <WifiOff className="h-4 w-4" />
+                Tailscale is not connected on this computer
               </>
             ) : (
               <>
                 <WifiOff className="h-4 w-4" />
-                Connecting to relay server...
+                Starting...
               </>
             )}
           </div>
@@ -189,7 +214,8 @@ export function RemotePortalSettings() {
           <Smartphone className="h-8 w-8 mx-auto text-muted-foreground mb-3" />
           <p className="text-sm font-medium">Remote Portal is off</p>
           <p className="text-xs text-muted-foreground mt-1 mb-4">
-            Turn it on to get a QR code for pairing your phone.
+            Turn it on to get a QR code for pairing your phone. Both devices
+            need to be on the same Tailscale network.
           </p>
           <Button onClick={() => handleTogglePortal(true)}>
             Enable Remote Portal
@@ -202,51 +228,65 @@ export function RemotePortalSettings() {
           {/* QR Code Section */}
           <section>
             <h3 className="text-sm font-medium mb-3">Pair a Mobile Device</h3>
-            <div className="flex gap-6">
-              <div className="flex-shrink-0">
-                <QRCodeDisplay data={qrData} size={160} />
-              </div>
-              <div className="flex-1 space-y-3">
-                <p className="text-sm text-muted-foreground">
-                  Scan this QR code with the Orca Portal app on your phone to
-                  connect.
+            {!tailscaleIp ? (
+              <div className="py-8 px-6 text-center border border-dashed border-border rounded-lg">
+                <WifiOff className="h-8 w-8 mx-auto text-muted-foreground mb-3" />
+                <p className="text-sm font-medium">Connect Tailscale to pair</p>
+                <p className="text-xs text-muted-foreground mt-1 mb-4">
+                  Your phone reaches this computer over your Tailscale network.
+                  Sign in to Tailscale here and on your phone, then check again.
                 </p>
-
-                <div className="space-y-2">
-                  <p className="text-xs text-muted-foreground">
-                    Or enter this code manually:
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 px-3 py-2 rounded-md bg-muted font-mono text-lg tracking-widest">
-                      {pairingCode}
-                    </code>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={handleCopyPassphrase}
-                    >
-                      {copied ? (
-                        <Check className="h-4 w-4" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={regeneratePairingCode}
-                    >
-                      <RefreshCw className="h-4 w-4" />
-                    </Button>
-                  </div>
+                <Button variant="outline" size="sm" onClick={() => syncFromBackend()}>
+                  <RefreshCw className="h-3 w-3 mr-2" />
+                  Check again
+                </Button>
+              </div>
+            ) : (
+              <div className="flex gap-6">
+                <div className="flex-shrink-0">
+                  <QRCodeDisplay data={qrData} size={160} />
                 </div>
+                <div className="flex-1 space-y-3 min-w-0">
+                  <p className="text-sm text-muted-foreground">
+                    Open Orca on your phone and scan this code. Your phone must
+                    be signed in to the same Tailscale network.
+                  </p>
 
-                <p className="text-xs text-muted-foreground">
-                  Passphrase:{" "}
-                  <code className="text-foreground">{pairingPassphrase}</code>
-                </p>
+                  <div className="space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      Or enter these by hand:
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-muted-foreground w-20 flex-shrink-0">Address</span>
+                      <code className="flex-1 min-w-0 truncate px-3 py-1.5 rounded-md bg-muted font-mono text-sm">
+                        {address}
+                      </code>
+                      <Button variant="outline" size="icon" onClick={handleCopyAddress}>
+                        <Copy className="h-4 w-4" />
+                      </Button>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="text-xs text-muted-foreground w-20 flex-shrink-0 pt-2">Passphrase</span>
+                      {/* Shown in full: it has to be read and typed on the phone. */}
+                      <code className="flex-1 min-w-0 break-words px-3 py-1.5 rounded-md bg-muted font-mono text-sm">
+                        {pairingPassphrase}
+                      </code>
+                      <Button variant="outline" size="icon" onClick={handleCopyPassphrase}>
+                        {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <button
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={regeneratePairingCode}
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    New passphrase (unlinks every device)
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </section>
 
           {/* Linked Devices Section */}
@@ -262,7 +302,7 @@ export function RemotePortalSettings() {
                   No devices linked yet
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Scan the QR code above with your phone
+                  Scan the QR code above with Orca on your phone
                 </p>
               </div>
             ) : (
@@ -334,51 +374,30 @@ export function RemotePortalSettings() {
                   </div>
                 </div>
 
-                {/* Relay URL */}
+                {/* Port */}
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-sm font-medium">Relay Server</p>
+                    <p className="text-sm font-medium">Port</p>
                     <p className="text-xs text-muted-foreground">
-                      WebSocket server for mobile connections
+                      Where phones connect. Only your Tailscale network can reach it.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Input
-                      value={localRelayUrl}
-                      onChange={(e) => setLocalRelayUrl(e.target.value)}
-                      className="w-56 h-8 text-sm font-mono"
-                      placeholder="wss://..."
+                      value={localPort}
+                      onChange={(e) => setLocalPort(e.target.value.replace(/\D/g, ""))}
+                      className="w-24 h-8 text-sm font-mono"
+                      inputMode="numeric"
                     />
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={handleSaveRelayUrl}
-                      disabled={localRelayUrl === relayUrl}
+                      onClick={handleSavePort}
+                      disabled={!portValid || portNumber === port}
                     >
                       Save
                     </Button>
                   </div>
-                </div>
-
-                {/* Get Mobile App */}
-                <div className="flex items-center justify-between pt-4 border-t border-border">
-                  <div>
-                    <p className="text-sm font-medium">Get Mobile App</p>
-                    <p className="text-xs text-muted-foreground">
-                      Download Orca Portal for iOS or Android
-                    </p>
-                  </div>
-                  <Button variant="outline" size="sm" asChild>
-                    <a
-                      href="https://chell.dev/mobile"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-2"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Download
-                    </a>
-                  </Button>
                 </div>
               </div>
             )}

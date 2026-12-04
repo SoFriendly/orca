@@ -2,6 +2,27 @@
 
 All notable changes to Orca will be documented in this file.
 
+## [0.3.20]
+
+### New Features
+- **Orca for iPhone, Built In**: The phone app is now Orca itself, built for iOS, instead of a separate app. It replaces Orca Portal and does everything it did: projects, changes and diffs, commits with AI messages, pull and push, branches, history, stashes, cloning and creating repositories, assistants and terminals.
+- **iPhone Duo**: On iPhone Duo the tab bar and buttons move to the system side rail, and the wide inner display shows the file list beside the diff and the terminal list beside the terminal.
+- **Automatic Light and Dark on the Phone**: The phone app now follows your phone's appearance by default, switching between Light and Orca Indigo as the phone does, with the tab bar, buttons and keyboard matching. You can still pick a fixed theme, or have it use your desktop's.
+- **A Real Terminal on the Phone**: Terminals and assistants on the phone are now full terminal emulators with colours, cursor movement and full-screen programs, plus a row of keys a phone keyboard lacks (Ctrl, Esc, Tab, arrows).
+- **Direct Connection over Tailscale**: The phone connects straight to your computer over your Tailscale network. The relay server is gone, so nothing passes through a third party. Pairing still uses the QR code and passphrase in Settings → Remote Portal.
+
+### Improvements
+- **Theme Sync Follows Your Theme**: A phone set to use the desktop's theme now gets the desktop's actual theme, including custom themes. It used to be told "Tokyo" whatever the desktop was using.
+- **Home Folder Paths from the Phone**: Paths typed on the phone such as `~/Projects/app` now resolve to your home folder when cloning or creating a repository.
+- **Clearer Missing-Key Message**: Asking for an AI commit message or command from the phone without an API key set on the desktop now says so.
+
+### Bug Fixes
+- **Garbled Characters in Phone Terminals**: Fixed accented letters, box-drawing characters and emoji occasionally arriving corrupted on the phone when they fell on a network chunk boundary.
+- **Choosing Files to Commit on the Phone**: The phone's stage and unstage buttons called commands the desktop no longer has and did nothing. Files now have checkboxes, as on the desktop, and only the checked ones are committed.
+
+### Upgrading
+- Phones paired through the old relay need to be paired again: update Orca on the computer, then scan the new QR code. Both devices need to be on the same Tailscale network.
+
 ## [0.3.17]
 
 ### New Features

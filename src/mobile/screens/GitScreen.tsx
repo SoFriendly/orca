@@ -1,0 +1,956 @@
+// The Git tab: changed files and their diffs, commit, pull/push, branches,
+// history and stashes. Every command runs on the desktop.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  AlertCircle,
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronRight,
+  FileText,
+  GitBranch,
+  GitCommit,
+  Loader2,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
+import type { Branch, Commit, FileDiff, Stash } from "@/types";
+import { cn } from "@/lib/utils";
+import { useConnectionStore } from "../stores/connectionStore";
+import { useGitStore } from "../stores/gitStore";
+import { showAlert, useUiStore } from "../stores/uiStore";
+import { haptics, relativeTime } from "../lib/platform";
+import { ProjectBar, ProjectGate } from "../components/common";
+import { Badge, IconButton, MButton, SectionLabel, Sheet, TextInput } from "../components/ui";
+import { DiffView, MONO_FONT } from "./git/DiffView";
+
+/** At this width the file list and the open file's diff sit side by side. */
+const WIDE_QUERY = "(min-width: 700px)";
+
+const CARD = "overflow-hidden rounded-xl border border-border bg-card";
+const mono = { fontFamily: MONO_FONT };
+
+type FileKind = "added" | "modified" | "deleted";
+interface ChangedFile {
+  path: string;
+  kind: FileKind;
+  diff?: FileDiff;
+}
+type AlertButton = NonNullable<Parameters<typeof showAlert>[2]>[number];
+
+const errorText = (err: unknown, fallback: string) =>
+  err instanceof Error ? err.message : typeof err === "string" && err ? err : fallback;
+
+const baseName = (path: string) => path.split("/").pop() || path;
+const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+// Git timestamps arrive as seconds in a string.
+const when = (timestamp: string) => relativeTime(/^\d+$/.test(timestamp) ? Number(timestamp) : timestamp);
+const stashTitle = (stash: Stash) => stash.message || `stash@{${stash.index}}`;
+
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    haptics.notify("success");
+  } catch {
+    // No clipboard access: show it, so it can be selected and copied by hand.
+    showAlert("Copy", text);
+  }
+}
+
+/**
+ * Every changed file once, in the order git reports them. Desktop Orca has no
+ * staging step, so a file that is partly staged is still one row.
+ */
+function listChangedFiles(
+  status: { staged: string[]; unstaged: string[]; untracked: string[] } | null,
+  diffs: FileDiff[]
+): ChangedFile[] {
+  const byPath = new Map(diffs.map((d) => [d.path, d]));
+  const untracked = new Set(status?.untracked);
+  const paths = new Set([
+    ...(status?.staged || []),
+    ...(status?.unstaged || []),
+    ...(status?.untracked || []),
+    ...diffs.map((d) => d.path),
+  ]);
+  return [...paths].filter(Boolean).map((path) => {
+    const diff = byPath.get(path);
+    const kind: FileKind =
+      diff?.status === "added" || (!diff && untracked.has(path))
+        ? "added"
+        : diff?.status === "deleted"
+          ? "deleted"
+          : "modified";
+    return { path, kind, diff };
+  });
+}
+
+/* ------------------------------------------------------------ file list */
+
+function Checkbox({ checked, kind, onToggle, label }: { checked: boolean; kind: FileKind; onToggle: () => void; label: string }) {
+  return (
+    <button
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={onToggle}
+      className={cn(
+        "m-pressable flex size-11 shrink-0 items-center justify-center",
+        kind === "added" ? "text-success" : kind === "deleted" ? "text-destructive" : "text-primary"
+      )}
+    >
+      <span
+        className={cn(
+          "flex size-[22px] items-center justify-center rounded-md border-[1.5px] border-current",
+          checked && "bg-current"
+        )}
+      >
+        {checked && <Check className="size-4 text-white" strokeWidth={3} />}
+      </span>
+    </button>
+  );
+}
+
+function FileRow({
+  file,
+  checked,
+  open,
+  wide,
+  onToggle,
+  onOpen,
+  onMenu,
+}: {
+  file: ChangedFile;
+  checked: boolean;
+  open: boolean;
+  wide: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
+  onMenu: () => void;
+}) {
+  const name = baseName(file.path);
+  const dir = file.path.slice(0, file.path.length - name.length).replace(/\/$/, "");
+  return (
+    <div>
+      <div className={cn("flex items-center pl-1", wide && open && "bg-accent")}>
+        <Checkbox
+          checked={checked}
+          kind={file.kind}
+          onToggle={onToggle}
+          label={`Include ${file.path} in the commit`}
+        />
+        <button
+          className="m-pressable flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
+          aria-expanded={open}
+          onClick={onOpen}
+        >
+          {!wide && (
+            <ChevronRight
+              className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+            />
+          )}
+          <span className="min-w-0 flex-1" style={mono}>
+            <span className="block truncate text-sm text-foreground">{name}</span>
+            {dir && <span className="block truncate text-[11px] text-muted-foreground">{dir}</span>}
+          </span>
+          <Badge tone={file.kind === "added" ? "success" : file.kind === "deleted" ? "destructive" : "primary"}>
+            {file.kind === "added" ? "A" : file.kind === "deleted" ? "D" : "M"}
+          </Badge>
+        </button>
+        <IconButton icon={MoreHorizontal} label={`Actions for ${file.path}`} className="text-muted-foreground" onClick={onMenu} />
+      </div>
+      {!wide && open && <DiffView diff={file.diff} className="mx-3 mb-3" />}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ branches */
+
+function BranchPicker({ projectPath, branches }: { projectPath: string; branches: Branch[] }) {
+  const open = useGitStore((s) => s.showBranchPicker);
+  const { setShowBranchPicker, checkoutBranch, createBranch } = useGitStore.getState();
+  const [newName, setNewName] = useState("");
+  const [switching, setSwitching] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  const checkout = async (branch: Branch) => {
+    if (branch.isHead) return setShowBranchPicker(false);
+    setSwitching(branch.name);
+    try {
+      await checkoutBranch(projectPath, branch.name);
+      setShowBranchPicker(false);
+      haptics.notify("success");
+    } catch (err) {
+      showAlert("Error", errorText(err, "Failed to checkout branch"));
+    } finally {
+      setSwitching(null);
+    }
+  };
+
+  const create = async () => {
+    const name = newName.trim();
+    if (!name) return;
+    setCreating(true);
+    try {
+      await createBranch(projectPath, name);
+      setNewName("");
+      haptics.notify("success");
+    } catch (err) {
+      showAlert("Error", errorText(err, "Failed to create branch"));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open={open}
+      onClose={() => setShowBranchPicker(false)}
+      title="Switch Branch"
+      icon={<GitBranch className="size-5 text-primary" />}
+    >
+      <div className="space-y-1">
+        {branches
+          .filter((b) => !b.isRemote)
+          .map((branch) => (
+            <button
+              key={branch.name}
+              disabled={switching !== null}
+              onClick={() => checkout(branch)}
+              className={cn(
+                "m-pressable flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left disabled:opacity-60",
+                branch.isHead ? "bg-secondary text-foreground" : "text-muted-foreground"
+              )}
+            >
+              <GitBranch className={cn("size-4 shrink-0", branch.isHead && "text-ai")} />
+              <span className="min-w-0 flex-1 truncate text-[15px]">{branch.name}</span>
+              {switching === branch.name && <Loader2 className="size-4 shrink-0 animate-spin" />}
+              {branch.isHead && <Check className="size-4 shrink-0 text-success" />}
+            </button>
+          ))}
+      </div>
+      <form
+        className="mt-4 flex gap-2 border-t border-border pt-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          create();
+        }}
+      >
+        <TextInput
+          className="min-w-0 flex-1"
+          placeholder="New branch name"
+          aria-label="New branch name"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          enterKeyHint="done"
+        />
+        <MButton
+          type="submit"
+          className="h-12 w-12 shrink-0 px-0"
+          aria-label="Create branch"
+          loading={creating}
+          disabled={!newName.trim()}
+          icon={<Plus className="size-5" />}
+        />
+      </form>
+    </Sheet>
+  );
+}
+
+/* ------------------------------------------------------------- history */
+
+/** What one commit changed, each file's diff a tap away. */
+function CommitSheet({ projectPath, commit, onClose }: { projectPath: string; commit: Commit | null; onClose: () => void }) {
+  const [files, setFiles] = useState<FileDiff[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const commitId = commit?.id;
+
+  useEffect(() => {
+    setFiles(null);
+    setError(null);
+    setOpen(new Set());
+    if (!commitId) return;
+    let stale = false;
+    useGitStore
+      .getState()
+      .getCommitDiff(projectPath, commitId)
+      .then((result) => {
+        if (stale) return;
+        setFiles(result);
+        if (result.length === 1) setOpen(new Set([result[0].path]));
+      })
+      .catch((err) => !stale && setError(errorText(err, "Failed to load commit")));
+    return () => {
+      stale = true;
+    };
+  }, [projectPath, commitId]);
+
+  const toggle = (path: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+
+  return (
+    <Sheet open={!!commit} onClose={onClose} title={commit?.shortId ?? ""} icon={<GitCommit className="size-5 text-ai" />} full>
+      {commit && (
+        <>
+          <p className="selectable whitespace-pre-wrap break-words text-sm text-foreground">{commit.message.trim()}</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {commit.author} • {when(commit.timestamp)}
+          </p>
+        </>
+      )}
+      {error ? (
+        <p className="mt-4 text-sm text-destructive">{error}</p>
+      ) : !files ? (
+        <div className="flex justify-center py-10 text-muted-foreground">
+          <Loader2 className="size-5 animate-spin" />
+        </div>
+      ) : files.length === 0 ? (
+        <p className="mt-4 text-sm text-muted-foreground">No file changes</p>
+      ) : (
+        <div className={cn(CARD, "mt-4 divide-y divide-border bg-transparent")}>
+          {files.map((file) => (
+            <div key={file.path}>
+              <button
+                className="m-pressable flex min-h-11 w-full items-center gap-2 px-3 py-1.5 text-left"
+                aria-expanded={open.has(file.path)}
+                onClick={() => toggle(file.path)}
+              >
+                <ChevronRight
+                  className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open.has(file.path) && "rotate-90")}
+                />
+                <span className="min-w-0 flex-1 break-all text-[13px] text-foreground" style={mono}>
+                  {file.path}
+                </span>
+                <Badge tone={file.status === "added" ? "success" : file.status === "deleted" ? "destructive" : "primary"}>
+                  {file.status === "added" ? "A" : file.status === "deleted" ? "D" : file.status === "renamed" ? "R" : "M"}
+                </Badge>
+              </button>
+              {open.has(file.path) && <DiffView diff={file} className="mx-3 mb-3" />}
+            </div>
+          ))}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function History({ projectPath, history }: { projectPath: string; history: Commit[] }) {
+  const [viewing, setViewing] = useState<Commit | null>(null);
+  const { revertCommit, undoLastCommit } = useGitStore.getState();
+
+  const showMenu = (commit: Commit, index: number) => {
+    haptics.impact("medium");
+    const attempt = (action: () => Promise<void>, fallback: string) => async () => {
+      try {
+        await action();
+        haptics.notify("success");
+      } catch (err) {
+        showAlert("Error", errorText(err, fallback));
+      }
+    };
+    const buttons: AlertButton[] = [
+      { text: "View Changes", onPress: () => setViewing(commit) },
+      { text: "Copy Hash", onPress: () => copyText(commit.id) },
+      {
+        text: "Revert Commit",
+        style: "destructive",
+        onPress: attempt(() => revertCommit(projectPath, commit.id), "Failed to revert commit"),
+      },
+    ];
+    if (index === 0) {
+      buttons.push({
+        text: "Undo (keep changes)",
+        style: "destructive",
+        onPress: attempt(() => undoLastCommit(projectPath), "Failed to undo commit"),
+      });
+    }
+    buttons.push({ text: "Cancel", style: "cancel" });
+    showAlert(commit.shortId, truncate(commit.message.split("\n")[0], 80), buttons);
+  };
+
+  if (history.length === 0) {
+    return (
+      <div className="flex flex-col items-center py-10 text-muted-foreground">
+        <GitCommit className="size-8" />
+        <p className="mt-4 text-sm">No commit history</p>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className={cn(CARD, "divide-y divide-border")}>
+        {history.map((commit, index) => (
+          <button
+            key={commit.id}
+            className="m-pressable flex min-h-11 w-full items-start gap-3 px-3 py-2.5 text-left"
+            onClick={() => showMenu(commit, index)}
+          >
+            <GitCommit className="mt-0.5 size-4 shrink-0 text-ai" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-foreground">{commit.message.split("\n")[0]}</span>
+              <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                <span style={mono}>{commit.shortId}</span>
+                <span>•</span>
+                <span>{commit.author}</span>
+                <span>•</span>
+                <span>{when(commit.timestamp)}</span>
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <CommitSheet projectPath={projectPath} commit={viewing} onClose={() => setViewing(null)} />
+    </>
+  );
+}
+
+/* ------------------------------------------------------------- stashes */
+
+function Stashes({ projectPath, stashes }: { projectPath: string; stashes: Stash[] }) {
+  const { stashPop, stashDrop } = useGitStore.getState();
+  if (stashes.length === 0) return null;
+
+  const showMenu = (stash: Stash) => {
+    haptics.impact("medium");
+    showAlert(stashTitle(stash), `On ${stash.branch}`, [
+      {
+        text: "Pop (apply & remove)",
+        onPress: async () => {
+          try {
+            await stashPop(projectPath, stash.index);
+            haptics.notify("success");
+          } catch (err) {
+            showAlert("Error", errorText(err, "Failed to pop stash"));
+          }
+        },
+      },
+      {
+        text: "Drop",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await stashDrop(projectPath, stash.index);
+            haptics.notify("warning");
+          } catch (err) {
+            showAlert("Error", errorText(err, "Failed to drop stash"));
+          }
+        },
+      },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
+
+  return (
+    <section>
+      <SectionLabel className="mb-2">Stashes ({stashes.length})</SectionLabel>
+      <div className={cn(CARD, "divide-y divide-border")}>
+        {stashes.map((stash) => (
+          <button
+            key={stash.index}
+            className="m-pressable flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left"
+            onClick={() => showMenu(stash)}
+          >
+            <Archive className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm text-foreground">{stashTitle(stash)}</span>
+              <span className="mt-0.5 block truncate text-xs text-muted-foreground">{stash.branch}</span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* --------------------------------------------------------------- panel */
+
+function Segment({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={cn(
+        "m-pressable h-9 rounded-lg px-4 text-sm font-medium",
+        active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function GitPanel({ projectPath }: { projectPath: string }) {
+  const gitStatus = useGitStore((s) => s.status);
+  const diffs = useGitStore((s) => s.diffs);
+  const branches = useGitStore((s) => s.branches);
+  const history = useGitStore((s) => s.history);
+  const stashes = useGitStore((s) => s.stashes);
+  const loading = useGitStore((s) => s.loading);
+  const error = useGitStore((s) => s.error);
+  const { refresh, commit, discardFile, pull, push, stashSave, generateCommitMessage } = useGitStore.getState();
+  const visible = useUiStore((s) => s.tab === "git");
+  const wide = useMediaQuery(WIDE_QUERY);
+
+  const [tab, setTab] = useState<"changes" | "history">("changes");
+  const [subject, setSubject] = useState("");
+  const [description, setDescription] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [busy, setBusy] = useState<"refresh" | "commit" | "pull" | "push" | "stash" | null>(null);
+  // Files left out of the commit. Everything else is in, including files that
+  // show up later, so a background refresh never undoes a choice.
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [activePath, setActivePath] = useState<string | null>(null);
+
+  const files = useMemo(() => listChangedFiles(gitStatus, diffs), [gitStatus, diffs]);
+  const selected = useMemo(() => files.filter((f) => !excluded.has(f.path)), [files, excluded]);
+  const selectedDiffs = useMemo(() => selected.flatMap((f) => (f.diff ? [f.diff] : [])), [selected]);
+  const hasChanges = files.length > 0;
+  const activeFile = files.find((f) => f.path === activePath) ?? files[0];
+
+  // Forget choices about files that are no longer changed.
+  useEffect(() => {
+    const paths = new Set(files.map((f) => f.path));
+    const prune = (prev: Set<string>) => {
+      const next = new Set([...prev].filter((p) => paths.has(p)));
+      return next.size === prev.size ? prev : next;
+    };
+    setExcluded(prune);
+    setExpanded(prune);
+  }, [files]);
+
+  /* ---- commit message ---- */
+
+  const subjectRef = useRef(subject);
+  subjectRef.current = subject;
+  const generation = useRef(0);
+  const lastDiffsHash = useRef("");
+  const hasGenerated = useRef(false);
+
+  const fallbackSubject = (paths: string[]) =>
+    `Update ${paths.slice(0, 3).map(baseName).join(", ")}${paths.length > 3 ? "..." : ""}`;
+
+  const generate = async (auto: boolean) => {
+    const run = ++generation.current;
+    const paths = selected.map((f) => f.path);
+    setGenerating(true);
+    try {
+      const result = await generateCommitMessage(selectedDiffs);
+      if (run !== generation.current) return;
+      // Someone who started typing while it was thinking keeps what they typed.
+      if (auto && subjectRef.current.trim()) return;
+      setSubject(result.subject);
+      setDescription(result.description);
+      if (!auto) haptics.notify("success");
+    } catch (err) {
+      if (run !== generation.current) return;
+      if (!auto) {
+        showAlert("AI Error", errorText(err, "Failed to generate commit message"));
+        haptics.notify("warning");
+      }
+      if (!auto || !subjectRef.current.trim()) setSubject(fallbackSubject(paths));
+    } finally {
+      if (run === generation.current) setGenerating(false);
+    }
+  };
+
+  const handleGenerate = () => {
+    haptics.impact("light");
+    if (selected.length === 0) {
+      return showAlert("No Files Selected", "Please select at least one file to commit.");
+    }
+    if (selectedDiffs.length === 0) return setSubject(fallbackSubject(selected.map((f) => f.path)));
+    generate(false);
+  };
+
+  // Draft a message when changes first appear, as the old app did, but only
+  // while this tab is showing and never over something already typed.
+  const diffsHash = selectedDiffs.map((d) => d.path + d.status).sort().join("\n");
+  useEffect(() => {
+    if (!hasChanges) {
+      generation.current++;
+      setGenerating(false);
+      setSubject("");
+      setDescription("");
+      hasGenerated.current = false;
+      lastDiffsHash.current = "";
+      return;
+    }
+    if (!visible) return;
+    if (!diffsHash) {
+      lastDiffsHash.current = "";
+      return;
+    }
+    if (diffsHash === lastDiffsHash.current) return;
+    const previous = lastDiffsHash.current;
+    lastDiffsHash.current = diffsHash;
+    if ((!previous || !hasGenerated.current) && !subjectRef.current.trim()) {
+      hasGenerated.current = true;
+      generate(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diffsHash, hasChanges, visible]);
+
+  /* ---- actions ---- */
+
+  const during = async (what: NonNullable<typeof busy>, action: () => Promise<void>) => {
+    setBusy(what);
+    try {
+      await action();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRefresh = () => {
+    haptics.impact("light");
+    during("refresh", () => refresh(projectPath));
+  };
+
+  const handleCommit = () => {
+    if (!subject.trim()) return showAlert("Error", "Please enter a commit message");
+    if (selected.length === 0) return showAlert("Error", "Please select at least one file to commit");
+    const message = description.trim() ? `${subject.trim()}\n\n${description.trim()}` : subject.trim();
+    during("commit", async () => {
+      try {
+        await commit(projectPath, message, selected.map((f) => f.path));
+        generation.current++;
+        setGenerating(false);
+        setSubject("");
+        setDescription("");
+        haptics.notify("success");
+        showAlert("Success", "Changes committed successfully");
+      } catch (err) {
+        const text = errorText(err, "Failed to commit");
+        haptics.notify("error");
+        showAlert(
+          "Error",
+          text.startsWith("NESTED_REPO:")
+            ? `${text.slice("NESTED_REPO:".length)} is a git repository inside this one. Open Orca on the desktop to flatten it or add it as a submodule, or leave it out of the commit.`
+            : text
+        );
+      }
+    });
+  };
+
+  const handlePull = () =>
+    during("pull", async () => {
+      try {
+        await pull(projectPath);
+        haptics.notify("success");
+      } catch (err) {
+        showAlert("Error", errorText(err, "Failed to pull"));
+      }
+    });
+
+  const handlePush = () =>
+    during("push", async () => {
+      try {
+        await push(projectPath);
+        haptics.notify("success");
+      } catch (err) {
+        showAlert("Error", errorText(err, "Failed to push"));
+      }
+    });
+
+  const handleStash = () =>
+    showAlert(
+      "Stash Changes",
+      "Stash all uncommitted changes? You can restore them later from the Stashes section.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Stash",
+          onPress: () =>
+            during("stash", async () => {
+              try {
+                await stashSave(projectPath);
+                haptics.notify("success");
+              } catch (err) {
+                showAlert("Error", errorText(err, "Failed to stash changes"));
+              }
+            }),
+        },
+      ]
+    );
+
+  const handleDiscard = (file: ChangedFile) =>
+    showAlert(
+      "Discard Changes",
+      file.kind === "added"
+        ? `Are you sure you want to discard ${file.path}? The file will be deleted.`
+        : `Are you sure you want to discard changes to ${file.path}?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Discard",
+          style: "destructive",
+          onPress: async () => {
+            await discardFile(projectPath, file.path);
+            haptics.notify("warning");
+          },
+        },
+      ]
+    );
+
+  const showFileMenu = (file: ChangedFile) => {
+    haptics.impact("medium");
+    showAlert(file.path, undefined, [
+      { text: "Copy Path", onPress: () => copyText(file.path) },
+      { text: "Discard", style: "destructive", onPress: () => handleDiscard(file) },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
+
+  const toggleSelected = (path: string) => {
+    haptics.impact("light");
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  };
+
+  const openFile = (path: string) => {
+    setActivePath(path);
+    if (wide) return;
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  };
+
+  /* ---- pieces ---- */
+
+  const allSelected = selected.length === files.length;
+  const changes = hasChanges ? (
+    <section>
+      <div className="mb-1 flex items-center justify-between">
+        <SectionLabel>Changes ({files.length})</SectionLabel>
+        <button
+          className="m-pressable -my-2 flex h-11 items-center px-1 text-xs font-medium text-primary"
+          onClick={() => {
+            haptics.selection();
+            setExcluded(allSelected ? new Set(files.map((f) => f.path)) : new Set());
+          }}
+        >
+          {allSelected ? "Deselect All" : "Select All"}
+        </button>
+      </div>
+      <div className={cn(CARD, "divide-y divide-border")}>
+        {files.map((file) => (
+          <FileRow
+            key={file.path}
+            file={file}
+            wide={wide}
+            checked={!excluded.has(file.path)}
+            open={wide ? file.path === activeFile?.path : expanded.has(file.path)}
+            onToggle={() => toggleSelected(file.path)}
+            onOpen={() => openFile(file.path)}
+            onMenu={() => showFileMenu(file)}
+          />
+        ))}
+      </div>
+    </section>
+  ) : gitStatus ? (
+    <div className={cn(CARD, "flex flex-col items-center px-4 py-8 text-center")}>
+      <Check className="size-12 text-success" />
+      <p className="mt-4 font-medium text-foreground">Working tree clean</p>
+      <p className="mt-2 text-sm text-muted-foreground">No uncommitted changes</p>
+    </div>
+  ) : loading ? (
+    <div className="flex justify-center py-12 text-muted-foreground">
+      <Loader2 className="size-6 animate-spin" />
+    </div>
+  ) : null;
+
+  const commitForm = hasChanges && (
+    <section>
+      <div className="mb-1 flex items-center justify-between">
+        <SectionLabel>Commit</SectionLabel>
+        <button
+          className="m-pressable -my-1 flex h-9 items-center gap-1.5 rounded-lg bg-muted px-3 text-xs font-medium text-muted-foreground disabled:opacity-60"
+          onClick={handleGenerate}
+          disabled={generating}
+        >
+          {generating ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-ai" />}
+          {generating ? "Generating..." : "AI"}
+        </button>
+      </div>
+      <div className={cn(CARD, "space-y-3 p-3")}>
+        <TextInput
+          placeholder="Summary (required)"
+          aria-label="Commit summary"
+          autoCapitalize="sentences"
+          autoCorrect="on"
+          spellCheck
+          value={subject}
+          onChange={(e) => setSubject(e.target.value)}
+          disabled={generating}
+        />
+        <textarea
+          placeholder="Description (optional)"
+          aria-label="Commit description"
+          rows={3}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          disabled={generating}
+          className="block min-h-20 w-full resize-none rounded-xl border border-input bg-background px-4 py-3 text-foreground outline-none placeholder:text-muted-foreground focus:border-primary disabled:opacity-60"
+        />
+        <MButton
+          className="w-full"
+          onClick={handleCommit}
+          loading={busy === "commit"}
+          disabled={loading || !subject.trim() || selected.length === 0}
+        >
+          {busy === "commit" ? "Committing..." : `Commit ${selected.length} file${selected.length !== 1 ? "s" : ""}`}
+        </MButton>
+      </div>
+    </section>
+  );
+
+  const stashList = <Stashes projectPath={projectPath} stashes={stashes} />;
+
+  const toolbar = (
+    <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
+      <div role="tablist" className="flex rounded-xl bg-muted p-0.5">
+        <Segment active={tab === "changes"} onClick={() => setTab("changes")}>Changes</Segment>
+        <Segment active={tab === "history"} onClick={() => setTab("history")}>History</Segment>
+      </div>
+      <div className="flex items-center text-muted-foreground">
+        {hasChanges && (
+          <IconButton
+            icon={busy === "stash" ? Spinner : Archive}
+            label="Stash changes"
+            className="text-muted-foreground"
+            disabled={loading}
+            onClick={handleStash}
+          />
+        )}
+        <IconButton
+          icon={busy === "pull" ? Spinner : ArrowDown}
+          label="Pull"
+          className="text-muted-foreground"
+          disabled={loading}
+          onClick={handlePull}
+        />
+        <IconButton
+          icon={busy === "push" ? Spinner : ArrowUp}
+          label="Push"
+          className="text-muted-foreground"
+          disabled={loading}
+          onClick={handlePush}
+        />
+        <IconButton
+          icon={busy === "refresh" || (loading && !busy) ? Spinner : RefreshCw}
+          label="Refresh"
+          className="text-muted-foreground"
+          disabled={loading}
+          onClick={handleRefresh}
+        />
+      </div>
+    </div>
+  );
+
+  const errorBanner = error && (
+    <div className="mx-3 mb-2 flex shrink-0 items-start gap-2 rounded-xl border border-destructive bg-destructive-soft px-3 py-2.5 text-destructive">
+      <AlertCircle className="mt-0.5 size-4 shrink-0" />
+      <p className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">{error}</p>
+    </div>
+  );
+
+  const sideBySide = wide && tab === "changes" && hasChanges;
+
+  return (
+    <>
+      {toolbar}
+      {errorBanner}
+      {sideBySide ? (
+        <div className="flex min-h-0 flex-1 border-t border-border">
+          <div className="m-scroll border-r border-border" style={{ flex: "none", width: "min(24rem, 42%)" }}>
+            <div className="space-y-5 p-3">
+              {changes}
+              {commitForm}
+              {stashList}
+            </div>
+          </div>
+          <div className="m-scroll min-w-0">
+            {activeFile && (
+              <div className="p-3">
+                <div className="mb-2 flex items-center gap-2 px-1">
+                  <FileText className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="selectable min-w-0 flex-1 break-all text-[13px] text-foreground" style={mono}>
+                    {activeFile.path}
+                  </span>
+                </div>
+                <DiffView key={activeFile.path} diff={activeFile.diff} />
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="m-scroll">
+          <div className="m-content space-y-5 px-3 pb-2 pt-1">
+            {tab === "changes" ? (
+              <>
+                {changes}
+                {stashList}
+                {commitForm}
+              </>
+            ) : (
+              <History projectPath={projectPath} history={history} />
+            )}
+          </div>
+        </div>
+      )}
+      <BranchPicker projectPath={projectPath} branches={branches} />
+    </>
+  );
+}
+
+function Spinner({ className }: { className?: string }) {
+  return <Loader2 className={cn(className, "animate-spin")} />;
+}
+
+export default function GitScreen() {
+  const status = useConnectionStore((s) => s.status);
+  const project = useConnectionStore((s) => s.activeProject);
+  const ready = status === "connected" && !!project;
+
+  // The branch button is in the bar even when this screen can't work; don't
+  // let a tap from then open the picker later.
+  const pickerRequested = useGitStore((s) => s.showBranchPicker);
+  useEffect(() => {
+    if (!ready && pickerRequested) useGitStore.getState().setShowBranchPicker(false);
+  }, [ready, pickerRequested]);
+
+  return (
+    <>
+      <ProjectBar />
+      {ready ? <GitPanel key={project.path} projectPath={project.path} /> : <ProjectGate what="Git" />}
+    </>
+  );
+}

@@ -15,37 +15,54 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api", "protocol-asset", "tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+parking_lot = "0.12"
+log = "0.4"
+# Desktop: the portal's WebSocket server. Phone: the client that connects to it.
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+
+# The phone build is a remote for a desktop Orca: no git, PTYs or database of its own.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 git2 = { version = "0.21", features = ["vendored-openssl", "vendored-libgit2"] }
-tokio = { version = "1", features = ["full"] }
-parking_lot = "0.12"
 uuid = { version = "1", features = ["v4"] }
 dirs = "7"
 rusqlite = { version = "0.40", features = ["bundled"] }
 thiserror = "2"
-log = "0.4"
 env_logger = "0.11"
 which = "8"
 reqwest = { version = "0.13", features = ["json"] }
-tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
-futures-util = "0.3"
 base64 = "0.23"
 notify = "8"
 notify-debouncer-mini = "0.7"
 rand = "0.10"
 hostname = "0.4"
 chrono = "0.4"
+# Finds this machine's tailnet address for the portal's pairing QR code.
+if-addrs = "0.13"
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+tauri-plugin-haptics = "2"
+tauri-plugin-barcode-scanner = "2"
+# UIKit-managed tab bar and navigation buttons (a side rail on iPhone Duo), from our
+# fork; pinned to the same commit as the JS package.
+tauri-plugin-system-components = { git = "https://github.com/itsthisjustin/tauri-plugin-system-components", rev = "6cb6956da5e6471f4e23dd3356e8286305eb0e32" }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSProcessInfo"] }
 
 # portable-pty 0.9.0 is broken on Windows ConPTY (wezterm/wezterm#6783)
 # Use 0.8.1 on Windows, 0.9 on macOS/Linux
-[target.'cfg(not(target_os = "windows"))'.dependencies]
+[target.'cfg(not(any(target_os = "windows", target_os = "ios", target_os = "android")))'.dependencies]
 portable-pty = "0.9"
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]

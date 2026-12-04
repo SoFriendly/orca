@@ -1,0 +1,121 @@
+// The phone app. Orca on a phone is a remote for Orca on a computer: every
+// git command, terminal and assistant runs there and is driven from here.
+import { useEffect, useRef, lazy, Suspense } from "react";
+import ReactDOM from "react-dom/client";
+import "./mobile.css";
+import { initializeChrome } from "./native/chrome";
+import { initConnection, useConnectionStore } from "./stores/connectionStore";
+import { useGitStore } from "./stores/gitStore";
+import { useTerminalStore } from "./stores/terminalStore";
+import { useThemeStore } from "./stores/themeStore";
+import { useUiStore } from "./stores/uiStore";
+import { TabBar } from "./components/chrome";
+import { DialogHost, NativeBarButtons } from "./components/ui";
+import { useBarActions } from "./components/common";
+import ProjectsScreen from "./screens/ProjectsScreen";
+import ConnectSheet from "./screens/ConnectSheet";
+import SettingsSheet from "./screens/SettingsSheet";
+
+// xterm and the diff views are only needed once a project is open.
+const GitScreen = lazy(() => import("./screens/GitScreen"));
+const AssistantScreen = lazy(() => import("./screens/AssistantScreen"));
+const TerminalScreen = lazy(() => import("./screens/TerminalScreen"));
+
+// Size the app to the visual viewport: on iOS the keyboard covers the page
+// instead of resizing it, and only the visual viewport knows.
+function trackViewport() {
+  const viewport = window.visualViewport;
+  const root = document.documentElement;
+  const update = () => {
+    const height = viewport?.height ?? window.innerHeight;
+    root.style.setProperty("--app-height", `${height}px`);
+    root.style.setProperty("--app-top", `${viewport?.offsetTop ?? 0}px`);
+    root.classList.toggle("keyboard-open", window.innerHeight - height > 120);
+    // iOS scrolls the page to reveal a focused field; the app handles that itself.
+    if (window.scrollY !== 0) window.scrollTo(0, 0);
+  };
+  viewport?.addEventListener("resize", update);
+  viewport?.addEventListener("scroll", update);
+  window.addEventListener("resize", update);
+  update();
+}
+
+function MobileApp() {
+  const tab = useUiStore((s) => s.tab);
+  const sheet = useUiStore((s) => s.sheet);
+  const closeSheet = useUiStore((s) => s.closeSheet);
+  const status = useConnectionStore((s) => s.status);
+  const activePortalId = useConnectionStore((s) => s.activePortalId);
+  const projectPath = useConnectionStore((s) => s.activeProject?.path);
+  const barActions = useBarActions();
+
+  // Terminals and git state belong to one desktop; drop them when it changes or goes.
+  useEffect(() => {
+    if (status === "connected") return;
+    useTerminalStore.getState().reset();
+  }, [status, activePortalId]);
+
+  // Load git for the open project, whichever tab is showing (the branch is in every bar).
+  useEffect(() => {
+    useGitStore.getState().reset();
+    if (status === "connected" && projectPath) useGitStore.getState().refresh(projectPath);
+  }, [status, projectPath]);
+
+  // Keep the desktop's project and terminal lists fresh while the app is open.
+  useEffect(() => {
+    if (status !== "connected") return;
+    const timer = setInterval(() => useConnectionStore.getState().requestStatus(), 15_000);
+    return () => clearInterval(timer);
+  }, [status]);
+
+  // Project tabs stay mounted once visited so terminals keep their scrollback
+  // and running assistants aren't torn down by switching tabs.
+  return (
+    <div className="m-app text-foreground">
+      <div className="flex min-h-0 flex-1 flex-col">
+        {tab === "projects" && <ProjectsScreen />}
+        <Suspense fallback={null}>
+          <Keep visible={tab === "git"}><GitScreen /></Keep>
+          <Keep visible={tab === "assistant"}><AssistantScreen active={tab === "assistant"} /></Keep>
+          <Keep visible={tab === "terminal"}><TerminalScreen active={tab === "terminal"} /></Keep>
+        </Suspense>
+      </div>
+      <TabBar />
+      <NativeBarButtons {...barActions} />
+      <ConnectSheet open={sheet === "connect"} onClose={closeSheet} />
+      <SettingsSheet open={sheet === "settings"} onClose={closeSheet} />
+      <DialogHost />
+    </div>
+  );
+}
+
+/** Mount on first visit, then hide instead of unmounting. */
+function Keep({ visible, children }: { visible: boolean; children: React.ReactNode }) {
+  const seen = useRef(false);
+  if (visible) seen.current = true;
+  if (!seen.current) return null;
+  return (
+    <div className="min-h-0 flex-1 flex-col" style={{ display: visible ? "flex" : "none" }}>
+      {children}
+    </div>
+  );
+}
+
+export async function startMobileApp(rootElement: HTMLElement) {
+  const root = document.documentElement;
+  root.classList.add("orca-mobile");
+  // index.html starts in the desktop's dark theme; the saved phone theme replaces it.
+  root.classList.remove("dark");
+  useThemeStore.getState().apply();
+
+  // Let the page draw under the status bar and home indicator; CSS pads for them.
+  document
+    .querySelector('meta[name="viewport"]')
+    ?.setAttribute("content", "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover");
+
+  trackViewport();
+  await initializeChrome();
+  initConnection();
+
+  ReactDOM.createRoot(rootElement).render(<MobileApp />);
+}

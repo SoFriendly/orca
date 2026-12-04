@@ -9,6 +9,38 @@
 
   <body>
     <div id="root"></div>
+    <script>
+      // If the app cannot start, say why instead of leaving a blank window.
+      (function () {
+        function report(text) {
+          var root = document.getElementById("root");
+          if (!root || root.childElementCount) return;
+          var pre = document.createElement("pre");
+          pre.style.cssText =
+            "margin:0;padding:64px 20px;white-space:pre-wrap;word-break:break-word;" +
+            "font:13px/1.5 ui-monospace,Menlo,monospace;color:#f87171;background:#111;" +
+            "height:100vh;box-sizing:border-box;overflow:auto;-webkit-user-select:text;user-select:text";
+          pre.textContent = "Orca could not start.\n\n" + text;
+          root.appendChild(pre);
+        }
+        window.addEventListener(
+          "error",
+          function (e) {
+            var target = e.target;
+            if (target && target !== window && (target.src || target.href)) {
+              report("Failed to load " + (target.src || target.href));
+            } else {
+              report((e.message || "Unknown error") + (e.filename ? "\n" + e.filename + ":" + e.lineno : ""));
+            }
+          },
+          true
+        );
+        window.addEventListener("unhandledrejection", function (e) {
+          var reason = e.reason;
+          report((reason && (reason.stack || reason.message)) || String(reason));
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

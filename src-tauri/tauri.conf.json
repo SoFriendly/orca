@@ -33,7 +33,9 @@
         "visible": false,
         "transparent": true,
         "windowEffects": {
-          "effects": ["hudWindow"],
+          "effects": [
+            "hudWindow"
+          ],
           "state": "active"
         }
       }
@@ -42,7 +44,9 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": [
+          "**"
+        ]
       }
     }
   },
@@ -59,7 +63,9 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["orca"],
+        "ext": [
+          "orca"
+        ],
         "name": "Orca Workspace",
         "role": "Editor",
         "mimeType": "application/x-orca"
@@ -71,7 +77,10 @@
       "entitlements": "Orca.entitlements",
       "exceptionDomain": null
     },
-    "windows": {
+    "windows": {},
+    "iOS": {
+      "minimumSystemVersion": "16.0",
+      "developmentTeam": "2H66PPM438"
     }
   }
 }

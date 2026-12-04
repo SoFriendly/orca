@@ -1,32 +1,40 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { LinkedDevice } from "@/types";
 import { useSettingsStore } from "./settingsStore";
 
-interface PortalState {
-  // Connection state (synced from backend)
-  isEnabled: boolean;
-  isConnected: boolean;
-  relayUrl: string;
-  error: string | null;
+// The Remote Portal lets Orca on a phone drive this desktop. Phones connect
+// straight to this machine over Tailscale; the Rust backend owns the socket
+// server and this store mirrors its state for the settings screen.
 
-  // Session info (synced from backend)
+interface PortalStatus {
+  isEnabled: boolean;
+  isListening: boolean;
+  connectedClients: number;
+  port: number;
+  tailscaleIp: string | null;
+  tailscaleName: string | null;
   deviceId: string;
   deviceName: string;
   pairingCode: string;
   pairingPassphrase: string;
   linkedDevices: LinkedDevice[];
+}
+
+interface PortalState extends PortalStatus {
+  error: string | null;
 
   // Desktop-spawned terminals (never forward these)
   localTerminalIds: Set<string>;
 
-  // Actions
   enable: () => Promise<void>;
   disable: () => Promise<void>;
-  setRelayUrl: (url: string) => Promise<void>;
+  setPort: (port: number) => Promise<void>;
   regeneratePairingCode: () => Promise<void>;
   removeDevice: (deviceId: string) => Promise<void>;
-  setDeviceName: (name: string) => void;
+  setDeviceName: (name: string) => Promise<void>;
   registerLocalTerminal: (terminalId: string) => void;
   unregisterLocalTerminal: (terminalId: string) => void;
   syncFromBackend: () => Promise<void>;
@@ -36,183 +44,86 @@ interface PortalState {
   updateFromBackend: (data: Partial<PortalState>) => void;
 }
 
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 export const usePortalStore = create<PortalState>()(
   persist(
-    (set, get) => ({
-      // Initial state
-      isEnabled: false,
-      isConnected: false,
-      relayUrl: "wss://relay.chell.app",
-      error: null,
-      deviceId: "",
-      deviceName: "",
-      pairingCode: "",
-      pairingPassphrase: "",
-      linkedDevices: [],
-      localTerminalIds: new Set(),
-
-      enable: async () => {
+    (set, get) => {
+      // Run a backend change, then re-read the portal's state.
+      const change = async (command: string, args?: Record<string, unknown>) => {
         try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          await invoke("portal_enable");
-          // State will be updated via event listener
-          set({ isEnabled: true, error: null });
+          await invoke(command, args);
+          set({ error: null });
         } catch (err) {
-          console.error("[Portal] Failed to enable:", err);
-          set({ error: err instanceof Error ? err.message : String(err) });
+          console.error(`[Portal] ${command} failed:`, err);
+          set({ error: errorText(err) });
         }
-      },
+        await get().syncFromBackend();
+      };
 
-      disable: async () => {
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          await invoke("portal_disable");
-          set({ isEnabled: false, isConnected: false });
-        } catch (err) {
-          console.error("[Portal] Failed to disable:", err);
-          set({ error: err instanceof Error ? err.message : String(err) });
-        }
-      },
+      return {
+        isEnabled: false,
+        isListening: false,
+        connectedClients: 0,
+        port: 47821,
+        tailscaleIp: null,
+        tailscaleName: null,
+        error: null,
+        deviceId: "",
+        deviceName: "",
+        pairingCode: "",
+        pairingPassphrase: "",
+        linkedDevices: [],
+        localTerminalIds: new Set(),
 
-      setRelayUrl: async (url: string) => {
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          const config = await invoke<{
-            is_enabled: boolean;
-            relay_url: string;
-            device_id: string;
-            device_name: string;
-            pairing_code: string;
-            pairing_passphrase: string;
-            linked_devices: LinkedDevice[];
-          }>("get_portal_config");
+        enable: async () => {
+          await change("portal_enable");
+          pushTheme();
+        },
+        disable: () => change("portal_disable"),
+        setPort: (port) => change("portal_set_port", { port }),
+        regeneratePairingCode: () => change("portal_regenerate_pairing"),
+        removeDevice: (deviceId) => change("portal_remove_device", { deviceId }),
+        setDeviceName: (name) => change("portal_set_device_name", { name }),
 
-          config.relay_url = url;
-          await invoke("set_portal_config", { config });
-          set({ relayUrl: url });
-
-          // If enabled, need to reconnect with new URL
-          if (get().isEnabled) {
-            await invoke("portal_disable");
-            await invoke("portal_enable");
-          }
-        } catch (err) {
-          console.error("[Portal] Failed to set relay URL:", err);
-          set({ error: err instanceof Error ? err.message : String(err) });
-        }
-      },
-
-      regeneratePairingCode: async () => {
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          const config = await invoke<{
-            pairing_code: string;
-            pairing_passphrase: string;
-            linked_devices: LinkedDevice[];
-          }>("portal_regenerate_pairing");
-          set({
-            pairingCode: config.pairing_code,
-            pairingPassphrase: config.pairing_passphrase,
-            linkedDevices: config.linked_devices,
-          });
-        } catch (err) {
-          console.error("[Portal] Failed to regenerate pairing:", err);
-          set({ error: err instanceof Error ? err.message : String(err) });
-        }
-      },
-
-      removeDevice: async (deviceId: string) => {
-        try {
-          // Update local state immediately
+        registerLocalTerminal: (terminalId: string) => {
           set((state) => ({
-            linkedDevices: state.linkedDevices.filter((d) => d.id !== deviceId),
+            localTerminalIds: state.localTerminalIds.has(terminalId)
+              ? state.localTerminalIds
+              : new Set([...state.localTerminalIds, terminalId]),
           }));
+        },
 
-          // Send unpair message via backend
-          const { sendMessage } = get();
-          await sendMessage({
-            type: "unpair",
-            id: crypto.randomUUID(),
-            deviceId,
+        unregisterLocalTerminal: (terminalId: string) => {
+          set((state) => {
+            if (!state.localTerminalIds.has(terminalId)) return {};
+            const newSet = new Set(state.localTerminalIds);
+            newSet.delete(terminalId);
+            return { localTerminalIds: newSet };
           });
-        } catch (err) {
-          console.error("[Portal] Failed to remove device:", err);
-        }
-      },
+        },
 
-      setDeviceName: (name: string) => {
-        set({ deviceName: name });
-        // TODO: sync to backend
-      },
+        syncFromBackend: async () => {
+          try {
+            set(await invoke<PortalStatus>("portal_get_status"));
+          } catch (err) {
+            console.error("[Portal] Failed to sync from backend:", err);
+          }
+        },
 
-      registerLocalTerminal: (terminalId: string) => {
-        set((state) => ({
-          localTerminalIds: state.localTerminalIds.has(terminalId)
-            ? state.localTerminalIds
-            : new Set([...state.localTerminalIds, terminalId]),
-        }));
-      },
+        sendMessage: async (message: Record<string, unknown>) => {
+          try {
+            await invoke("portal_send_message", { message });
+          } catch (err) {
+            console.error("[Portal] Failed to send message:", err);
+          }
+        },
 
-      unregisterLocalTerminal: (terminalId: string) => {
-        set((state) => {
-          if (!state.localTerminalIds.has(terminalId)) return {};
-          const newSet = new Set(state.localTerminalIds);
-          newSet.delete(terminalId);
-          return { localTerminalIds: newSet };
-        });
-      },
-
-      syncFromBackend: async () => {
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          const status = await invoke<{
-            isEnabled: boolean;
-            isConnected: boolean;
-            deviceId: string;
-            deviceName: string;
-            pairingCode: string;
-            linkedDevices: LinkedDevice[];
-          }>("portal_get_status");
-
-          // Also get full config for passphrase and relay URL
-          const config = await invoke<{
-            is_enabled: boolean;
-            relay_url: string;
-            device_id: string;
-            device_name: string;
-            pairing_code: string;
-            pairing_passphrase: string;
-            linked_devices: LinkedDevice[];
-          }>("get_portal_config");
-
-          set({
-            isEnabled: status.isEnabled,
-            isConnected: status.isConnected,
-            relayUrl: config.relay_url,
-            deviceId: status.deviceId,
-            deviceName: status.deviceName,
-            pairingCode: status.pairingCode,
-            pairingPassphrase: config.pairing_passphrase,
-            linkedDevices: status.linkedDevices,
-          });
-        } catch (err) {
-          console.error("[Portal] Failed to sync from backend:", err);
-        }
-      },
-
-      sendMessage: async (message: Record<string, unknown>) => {
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          await invoke("portal_send_message", { message });
-        } catch (err) {
-          console.error("[Portal] Failed to send message:", err);
-        }
-      },
-
-      updateFromBackend: (data: Partial<PortalState>) => {
-        set(data);
-      },
-    }),
+        updateFromBackend: (data: Partial<PortalState>) => {
+          set(data);
+        },
+      };
+    },
     {
       name: "orca-portal",
       partialize: (state) => ({
@@ -229,32 +140,60 @@ export const usePortalStore = create<PortalState>()(
   )
 );
 
+// Phones set to follow the desktop theme get it with every status update.
+function pushTheme() {
+  const { theme, customTheme } = useSettingsStore.getState();
+  invoke("portal_set_theme", { theme: { theme, customTheme: customTheme ?? null } }).catch(() => {});
+}
+
+const PATH_COMMANDS = new Set(["clone_repo", "create_directory", "init_repo"]);
+
+async function expandHome(path: string): Promise<string> {
+  if (path !== "~" && !path.startsWith("~/")) return path;
+  try {
+    return (await invoke<string>("get_home_dir")) + path.slice(1);
+  } catch {
+    return path;
+  }
+}
+
 // Handle command messages from backend (needs frontend context for API keys, invoke)
 async function handleCommand(message: Record<string, unknown>) {
-  const { command, params, id } = message as {
+  const { command, params, id, clientId } = message as {
     command: string;
     params: Record<string, unknown>;
     id: string;
+    clientId?: number;
   };
 
   console.log("[Portal] Received command from mobile:", command, "id:", id);
 
-  // Inject API key and provider for AI commands from settings
-  let finalParams = { ...params };
+  const { sendMessage } = usePortalStore.getState();
+
+  // AI commands use this desktop's provider and key; the phone holds neither.
+  const finalParams = { ...params };
   if (command === "generate_commit_message" || command === "ai_shell_command") {
     const { aiApiKey, aiProviderType, aiModel } = useSettingsStore.getState();
-    if (aiApiKey) {
-      finalParams.apiKey = aiApiKey;
-      finalParams.provider = aiProviderType;
-      finalParams.model = aiModel;
-      console.log("[Portal] Injected API key and provider for", command);
-    } else {
-      console.warn("[Portal] No AI API key configured in settings");
+    if (!aiApiKey) {
+      await sendMessage({
+        type: "command_response",
+        id: crypto.randomUUID(),
+        requestId: id,
+        success: false,
+        error: "No AI API key is set. Add one in Orca's settings on your computer.",
+      });
+      return;
     }
+    finalParams.apiKey = aiApiKey;
+    finalParams.provider = aiProviderType;
+    finalParams.model = aiModel;
   }
 
-  const { invoke } = await import("@tauri-apps/api/core");
-  const { sendMessage } = usePortalStore.getState();
+  // A phone has no file picker for the desktop's disk, so paths are typed, and
+  // people type "~/Projects/app". Nothing downstream expands the tilde.
+  if (PATH_COMMANDS.has(command) && typeof finalParams.path === "string") {
+    finalParams.path = await expandHome(finalParams.path);
+  }
 
   try {
     const result = await invoke(command, finalParams);
@@ -293,7 +232,7 @@ async function handleCommand(message: Record<string, unknown>) {
     // Auto-register mobile-spawned terminals for output forwarding
     if (command === "spawn_terminal" && typeof result === "string") {
       try {
-        await invoke("portal_register_mobile_terminal", { terminalId: result });
+        await invoke("portal_register_mobile_terminal", { terminalId: result, clientId });
         console.log("[Portal] Auto-registered mobile terminal for output forwarding:", result);
       } catch (err) {
         console.error("[Portal] Failed to register mobile terminal:", err);
@@ -328,6 +267,11 @@ async function handleSelectProject(message: Record<string, unknown>) {
 
   if (project) {
     openTab(project);
+    // Start watching its repositories so the phone hears about file changes
+    // even if this window never shows the project.
+    for (const path of [project.path, ...(project.folders ?? []).map((f) => f.path)]) {
+      invoke("watch_repo", { repoPath: path }).catch(() => {});
+    }
 
     const { sendMessage } = usePortalStore.getState();
     await sendMessage({
@@ -341,74 +285,50 @@ async function handleSelectProject(message: Record<string, unknown>) {
 
 // Setup event listeners for backend portal events
 export function setupPortalEventListeners() {
-  import("@tauri-apps/api/event").then(({ listen }) => {
-    // Connection state changes
-    listen<{ isConnected: boolean }>("portal-state-changed", (event) => {
-      console.log("[Portal] State changed:", event.payload);
-      usePortalStore.getState().updateFromBackend({
-        isConnected: event.payload.isConnected,
-      });
-    });
-
-    // Linked devices updated
-    listen<LinkedDevice[]>("portal-devices-updated", (event) => {
-      console.log("[Portal] Devices updated:", event.payload);
-      usePortalStore.getState().updateFromBackend({
-        linkedDevices: event.payload,
-      });
-    });
-
-    // Command from mobile - needs frontend handling
-    listen<Record<string, unknown>>("portal-command", (event) => {
-      console.log("[Portal] Received portal-command event");
-      handleCommand(event.payload);
-    });
-
-    // Select project from mobile - needs frontend handling
-    listen<Record<string, unknown>>("portal-select-project", (event) => {
-      console.log("[Portal] Received portal-select-project event");
-      handleSelectProject(event.payload);
-    });
-
-    // Error from relay
-    listen<{ code: string; message: string }>("portal-error", (event) => {
-      console.error("[Portal] Error:", event.payload);
-      usePortalStore.getState().updateFromBackend({
-        error: event.payload.message,
-      });
-    });
+  listen<{ isListening: boolean; connectedClients: number }>("portal-state-changed", (event) => {
+    usePortalStore.getState().updateFromBackend(event.payload);
   });
 
-  // Sync initial state from backend
+  listen<LinkedDevice[]>("portal-devices-updated", (event) => {
+    usePortalStore.getState().updateFromBackend({ linkedDevices: event.payload });
+  });
+
+  // Command from a phone - needs frontend handling
+  listen<Record<string, unknown>>("portal-command", (event) => {
+    handleCommand(event.payload);
+  });
+
+  // Select project from a phone - needs frontend to open the tab
+  listen<Record<string, unknown>>("portal-select-project", (event) => {
+    handleSelectProject(event.payload);
+  });
+
+  listen<{ code: string; message: string }>("portal-error", (event) => {
+    console.error("[Portal] Error:", event.payload);
+    usePortalStore.getState().updateFromBackend({ error: event.payload.message });
+  });
+
+  // Keep the backend's copy of the theme current, starting with the saved one.
+  const sendThemeWhenReady = () => pushTheme();
+  if (useSettingsStore.persist.hasHydrated()) sendThemeWhenReady();
+  else useSettingsStore.persist.onFinishHydration(sendThemeWhenReady);
+  useSettingsStore.subscribe((state, previous) => {
+    if (state.theme !== previous.theme || state.customTheme !== previous.customTheme) pushTheme();
+  });
+
   usePortalStore.getState().syncFromBackend();
 }
 
-// Git file change forwarding - notify mobile when git files change
+// Git file change forwarding - notify phones when git files change
 export function setupGitChangeForwarding() {
-  import("@tauri-apps/api/event").then(({ listen }) => {
-    listen<string>("git-files-changed", (event) => {
-      const { isConnected, sendMessage } = usePortalStore.getState();
-      if (!isConnected) return;
+  listen<string>("git-files-changed", (event) => {
+    const { connectedClients, sendMessage } = usePortalStore.getState();
+    if (connectedClients === 0) return;
 
-      sendMessage({
-        type: "git_files_changed",
-        id: crypto.randomUUID(),
-        repoPath: event.payload,
-      });
+    sendMessage({
+      type: "git_files_changed",
+      id: crypto.randomUUID(),
+      repoPath: event.payload,
     });
   });
-}
-
-// Terminal output forwarding is now handled in Rust backend
-// Keep this function for backwards compatibility but it's now a no-op
-export function setupTerminalForwarding() {
-  // Terminal output forwarding is handled in Rust backend (portal.rs)
-  // This function is kept for backwards compatibility
-  console.log("[Portal] Terminal forwarding handled by Rust backend");
-}
-
-// Window focus reconnect is no longer needed - backend stays connected
-export function setupWindowFocusReconnect() {
-  // No longer needed - Rust backend maintains connection even when window is hidden
-  console.log("[Portal] Window focus reconnect not needed - backend handles connection");
 }
