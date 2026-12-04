@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import type { LinkedDevice } from "@/types";
 import { useSettingsStore } from "./settingsStore";
@@ -175,9 +176,13 @@ async function handleCommand(message: Record<string, unknown>) {
 
   // AI commands use this desktop's provider and key; the phone holds neither.
   const finalParams = { ...params };
-  if (command === "generate_commit_message" || command === "ai_shell_command") {
+  if (command === "spawn_terminal") finalParams.fromMobile = true;
+  const usesDesktopAI = command === "generate_commit_message" || command === "ai_shell_command";
+  if (usesDesktopAI) {
+    // The project window may have saved credentials while the portal window was hidden.
+    await useSettingsStore.persist.rehydrate();
     const { aiApiKey, aiProviderType, aiModel } = useSettingsStore.getState();
-    if (!aiApiKey) {
+    if (!aiApiKey?.trim()) {
       await sendMessage({
         type: "command_response",
         id: crypto.randomUUID(),
@@ -187,7 +192,7 @@ async function handleCommand(message: Record<string, unknown>) {
       });
       return;
     }
-    finalParams.apiKey = aiApiKey;
+    finalParams.apiKey = aiApiKey.trim();
     finalParams.provider = aiProviderType;
     finalParams.model = aiModel;
   }
@@ -250,13 +255,20 @@ async function handleCommand(message: Record<string, unknown>) {
       result,
     });
   } catch (error) {
-    console.log("[Portal] Command failed:", command, "error:", error);
+    let message = error instanceof Error ? error.message : String(error);
+    if (usesDesktopAI && typeof finalParams.apiKey === "string") {
+      message = message.split(finalParams.apiKey).join("[redacted]");
+      if (/invalid[_ -](?:x-)?api[_ -]key|incorrect api key|authentication_error/i.test(message)) {
+        message = "The AI provider rejected the desktop API key. Check the provider and key in Orca’s desktop settings.";
+      }
+    }
+    console.log("[Portal] Command failed:", command, message);
     await sendMessage({
       type: "command_response",
       id: crypto.randomUUID(),
       requestId: id,
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: message,
     });
   }
 }
@@ -297,9 +309,11 @@ export function setupPortalEventListeners() {
   });
 
   // Command from a phone - needs frontend handling
-  listen<Record<string, unknown>>("portal-command", (event) => {
-    handleCommand(event.payload);
-  });
+  if (getCurrentWindow().label === "main") {
+    getCurrentWindow().listen<Record<string, unknown>>("portal-command", (event) => {
+      handleCommand(event.payload);
+    });
+  }
 
   // Select project from a phone - needs frontend to open the tab
   listen<Record<string, unknown>>("portal-select-project", (event) => {

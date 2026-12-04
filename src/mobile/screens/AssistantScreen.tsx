@@ -1,6 +1,6 @@
 // Coding assistants (and plain shells) running on the desktop, one per tab.
 // Assistants already running in this project on the desktop show up here too.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
   Check,
@@ -14,6 +14,7 @@ import {
   Terminal as TerminalIcon,
   X,
 } from "lucide-react";
+import { belongsToProject } from "@/lib/terminalSessions";
 import { cn } from "@/lib/utils";
 import { BUILT_IN_ASSISTANTS } from "@/lib/assistants";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -30,18 +31,6 @@ interface AssistantOption {
   /** Empty for a plain login shell. */
   command: string;
   description: string;
-}
-
-interface AssistantTab {
-  id: string;
-  name: string;
-  command: string;
-  /** Null while the desktop is still starting it. */
-  terminalId: string | null;
-  /** "mobile": started from this phone, and killed when its tab is closed.
-   *  "remote": started on the desktop; closing the tab only stops watching. */
-  source: "mobile" | "remote";
-  isShell: boolean;
 }
 
 const ASSISTANT_OPTIONS: AssistantOption[] = [
@@ -116,11 +105,11 @@ function AssistantPicker({
 export default function AssistantScreen({ active = true }: { active?: boolean }) {
   const status = useConnectionStore((s) => s.status);
   const activeProject = useConnectionStore((s) => s.activeProject);
+  const projects = useConnectionStore((s) => s.availableProjects);
   const remoteTerminals = useConnectionStore((s) => s.remoteTerminals);
   const hasReceivedInitialStatus = useConnectionStore((s) => s.hasReceivedInitialStatus);
-  const localTerminals = useTerminalStore((s) => s.terminals);
-
-  const [tabs, setTabs] = useState<AssistantTab[]>([]);
+  const tabs = remoteTerminals.filter((t) => t.type === "assistant" && activeProject && belongsToProject(t, activeProject, projects));
+  const [starting, setStarting] = useState(false);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [showLauncher, setShowLauncher] = useState(false);
   const [installedCommands, setInstalledCommands] = useState<string[]>([]);
@@ -128,36 +117,11 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   const terminalRef = useRef<RemoteXtermHandle>(null);
   const keyboardOpen = useKeyboardOpen();
 
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
-  /** Desktop terminals we asked the desktop to stream to us. */
-  const attachedIds = useRef(new Set<string>());
-  /** Terminals whose tab was closed; never offered again. */
-  const dismissedIds = useRef(new Set<string>());
-  /** Terminals this phone started. They outlive a dropped connection on the
-   *  desktop, so they are picked up again (and stay killable) on reconnect. */
-  const spawned = useRef(new Map<string, { name: string; command: string }>());
-  const lastActiveTerminal = useRef<string | null>(null);
   const firstLoadDone = useRef(false);
-
   const isConnected = status === "connected";
   const projectPath = activeProject?.path || "";
-  const activeTab = tabs.find((t) => t.id === activeTabId);
-  const activeTerminalId = activeTab?.terminalId ?? null;
-
-  // Assistants on the desktop that belong to this project. The desktop reports
-  // terminals from every open project, and another project's assistant would
-  // be unrelated (and laid out for the desktop's width).
-  const remoteAssistants = useMemo(() => {
-    if (!projectPath) return [];
-    const local = new Set(localTerminals.map((t) => t.id));
-    return remoteTerminals.filter(
-      (t) =>
-        !local.has(t.id) &&
-        (spawned.current.has(t.id) ||
-          (t.type === "assistant" && (t.cwd === projectPath || t.cwd?.startsWith(projectPath + "/"))))
-    );
-  }, [remoteTerminals, localTerminals, projectPath]);
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const activeTerminalId = activeTab?.id;
 
   // Which assistants does the desktop have installed?
   useEffect(() => {
@@ -196,109 +160,27 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
     const path = useConnectionStore.getState().activeProject?.path;
     if (!path) return;
 
-    const tabId = `${option.id}-${Date.now()}`;
-    setTabs((prev) => [
-      ...prev,
-      { id: tabId, name: option.name, command: option.command, terminalId: null, source: "mobile", isShell: option.command === "" },
-    ]);
-    setActiveTabId(tabId);
+    setStarting(true);
     setShowLauncher(false);
-
     try {
-      const terminalId = await useTerminalStore
-        .getState()
-        .spawnTerminal(path, option.command || undefined, "assistant", option.name);
-      spawned.current.set(terminalId, { name: option.name, command: option.command });
-      if (!tabsRef.current.some((t) => t.id === tabId)) {
-        // Its tab was closed while it was starting. (If instead the connection
-        // dropped, leave it to be picked up again on reconnect.)
-        if (useConnectionStore.getState().status === "connected") {
-          spawned.current.delete(terminalId);
-          dismissedIds.current.add(terminalId);
-          await useTerminalStore.getState().killTerminal(terminalId);
-        }
-        return;
-      }
-      setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, terminalId } : t)));
+      const id = await useTerminalStore.getState().spawnTerminal(path, option.command, "assistant", option.name);
+      setActiveTabId(id);
       haptics.impact("light");
     } catch (err) {
-      console.error("[Assistant] Failed to spawn terminal:", err);
-      if (!tabsRef.current.some((t) => t.id === tabId)) return;
-      showAlert("Error", "Failed to launch assistant");
-      const remaining = tabsRef.current.filter((t) => t.id !== tabId);
-      setTabs((prev) => prev.filter((t) => t.id !== tabId));
-      setActiveTabId((current) =>
-        current === tabId ? remaining[remaining.length - 1]?.id ?? null : current
-      );
+      showAlert("Failed to launch assistant", String(err));
+    } finally {
+      setStarting(false);
     }
   }, []);
 
-  // Show the desktop's assistants for this project as tabs, as they appear.
-  // The first time, if there are none, start one.
   useEffect(() => {
-    if (!isConnected || !projectPath || !hasReceivedInitialStatus) return;
-    if (!firstLoadDone.current && isCheckingInstalled) return;
-    // A terminal we are starting can show up in the desktop's list before we
-    // learn its id; wait, or it would be mistaken for one of the desktop's.
-    if (tabsRef.current.some((t) => !t.terminalId)) return;
-
-    const known = new Set(tabsRef.current.map((t) => t.terminalId));
-    const fresh = remoteAssistants.filter((t) => !known.has(t.id) && !dismissedIds.current.has(t.id));
-    if (fresh.length > 0) {
-      const newTabs: AssistantTab[] = fresh.map((remote) => {
-        const mine = spawned.current.get(remote.id);
-        return {
-          id: `${mine ? "mobile" : "remote"}-${remote.id}`,
-          name: mine?.name ?? remote.title,
-          command: mine?.command ?? "",
-          terminalId: remote.id,
-          source: mine ? "mobile" : "remote",
-          isShell: mine ? mine.command === "" : false,
-        };
-      });
-      const { attachTerminal } = useConnectionStore.getState();
-      fresh.forEach((remote) => {
-        attachTerminal(remote.id);
-        attachedIds.current.add(remote.id);
-      });
-      setTabs((prev) => [...prev, ...newTabs]);
-      const preferred = newTabs.find((t) => t.terminalId === lastActiveTerminal.current) ?? newTabs[0];
-      setActiveTabId((current) => current ?? preferred.id);
-    }
-
-    if (!firstLoadDone.current) {
-      firstLoadDone.current = true;
-      if (fresh.length === 0 && tabsRef.current.length === 0 && installedCommands.length > 0) {
-        const command = installedCommands.includes("claude") ? "claude" : installedCommands[0];
-        const option = ASSISTANT_OPTIONS.find((o) => o.command === command);
-        if (option) launch(option);
-      }
-    }
-  }, [isConnected, projectPath, hasReceivedInitialStatus, isCheckingInstalled, installedCommands, remoteAssistants, launch]);
-
-  // A dropped connection takes every stream with it. Start clean; whatever is
-  // still running on the desktop comes back as tabs once reconnected.
-  useEffect(() => {
-    if (isConnected) return;
-    attachedIds.current.clear();
-    setTabs([]);
-    setActiveTabId(null);
-    setShowLauncher(false);
-  }, [isConnected]);
-
-  useEffect(() => {
-    if (activeTerminalId) lastActiveTerminal.current = activeTerminalId;
-  }, [activeTerminalId]);
-
-  // Stop watching desktop terminals if the screen ever goes away.
-  useEffect(() => {
-    const attached = attachedIds.current;
-    return () => {
-      const { detachTerminal } = useConnectionStore.getState();
-      attached.forEach((id) => detachTerminal(id));
-      attached.clear();
-    };
-  }, []);
+    if (!active || !isConnected || !projectPath || !hasReceivedInitialStatus || isCheckingInstalled || firstLoadDone.current) return;
+    firstLoadDone.current = true;
+    if (tabs.length || starting) return;
+    const command = installedCommands.includes("claude") ? "claude" : installedCommands[0];
+    const option = ASSISTANT_OPTIONS.find((o) => o.command === command);
+    if (option) launch(option);
+  }, [active, isConnected, projectPath, hasReceivedInitialStatus, isCheckingInstalled, tabs.length, starting, installedCommands, launch]);
 
   // Don't leave the keyboard typing into a terminal nobody can see.
   useEffect(() => {
@@ -308,27 +190,11 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   }, [active]);
 
   const closeTab = async (tabId: string) => {
-    const tab = tabsRef.current.find((t) => t.id === tabId);
-    if (!tab) return;
-    const remaining = tabsRef.current.filter((t) => t.id !== tabId);
-    setTabs((prev) => prev.filter((t) => t.id !== tabId));
-    setActiveTabId((current) =>
-      current === tabId ? remaining[remaining.length - 1]?.id ?? null : current
-    );
     haptics.impact("medium");
-
-    const terminalId = tab.terminalId;
-    if (!terminalId) return; // Still starting; launch() kills it when it arrives.
-    // The desktop's terminal list lags behind; don't let this one come back.
-    dismissedIds.current.add(terminalId);
-    attachedIds.current.delete(terminalId);
-    if (tab.source === "remote") {
-      // Started on the desktop: stop watching, leave it running.
-      useConnectionStore.getState().detachTerminal(terminalId);
-      useTerminalStore.getState().clearOutput(terminalId);
-    } else {
-      spawned.current.delete(terminalId);
-      await useTerminalStore.getState().killTerminal(terminalId);
+    try {
+      await useTerminalStore.getState().killTerminal(tabId);
+    } catch (err) {
+      showAlert("Could not close assistant", String(err));
     }
   };
 
@@ -374,8 +240,8 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none">
           {tabs.length === 0 && <SectionLabel>Assistants</SectionLabel>}
           {tabs.map((tab) => {
-            const selected = tab.id === activeTabId;
-            const Icon = tab.isShell ? TerminalIcon : Bot;
+            const selected = tab.id === activeTerminalId;
+            const Icon = tab.title === "Shell" ? TerminalIcon : Bot;
             return (
               <div
                 key={tab.id}
@@ -392,12 +258,12 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
                     selected ? "text-foreground" : "text-muted-foreground"
                   )}
                 >
-                  {tab.terminalId ? <Icon className="size-3.5 shrink-0" /> : <Loader2 className="size-3.5 shrink-0 animate-spin" />}
-                  <span className="max-w-36 truncate">{tab.name}</span>
+                  <Icon className="size-3.5 shrink-0" />
+                  <span className="max-w-36 truncate">{tab.title}</span>
                 </button>
                 <button
                   onClick={() => closeTab(tab.id)}
-                  aria-label={`Close ${tab.name}`}
+                  aria-label={`Close ${tab.title}`}
                   className="m-pressable flex h-9 w-9 items-center justify-center text-muted-foreground"
                 >
                   <X className="size-3.5" />
@@ -428,7 +294,7 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
         <IconButton icon={Plus} label="Launch assistant" {...keyTap(() => setShowLauncher(true))} />
       </div>
 
-      {tabs.length === 0 ? (
+      {!activeTerminalId && !starting ? (
         <div className="m-scroll">
           <div className="m-content px-4 py-6">
             <div className="flex flex-col items-center px-4 pb-6 text-center">
@@ -460,7 +326,7 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center">
               <Bot className="size-8 text-muted-foreground" />
-              <p className="mt-4 text-sm text-muted-foreground">{activeTab?.name} starting...</p>
+              <p className="mt-4 text-sm text-muted-foreground">Starting assistant…</p>
             </div>
           )}
         </div>

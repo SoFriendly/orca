@@ -2,11 +2,18 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useSettingsStore } from "@/stores/settingsStore";
 import App from "./App";
 import { useLiquidGlassWindow } from "@/lib/windowGlass";
 import { setupPortalEventListeners, setupGitChangeForwarding } from "@/stores/portalStore";
 
 export function startDesktopApp(root: HTMLElement) {
+  window.addEventListener("storage", (event) => {
+    if (event.storageArea === localStorage && event.key === useSettingsStore.persist.getOptions().name) {
+      void useSettingsStore.persist.rehydrate();
+    }
+  });
+
   // Initialize portal event listeners (connection state, commands from phones)
   setupPortalEventListeners();
 

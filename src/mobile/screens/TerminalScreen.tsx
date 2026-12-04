@@ -5,9 +5,7 @@ import {
   CornerDownLeft,
   Eraser,
   History,
-  Link,
   Loader2,
-  Monitor,
   Plus,
   Send,
   Sparkles,
@@ -15,13 +13,14 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import { belongsToProject } from "@/lib/terminalSessions";
 import { cn } from "@/lib/utils";
 import RemoteXterm, { type RemoteXtermHandle } from "../components/RemoteXterm";
 import { ProjectBar, ProjectGate } from "../components/common";
 import { EmptyState, IconButton, MButton, SectionLabel } from "../components/ui";
 import { haptics, keyTap } from "../lib/platform";
-import { useConnectionStore, type RemoteTerminal } from "../stores/connectionStore";
-import { useTerminalStore, type MobileTerminal } from "../stores/terminalStore";
+import { useConnectionStore } from "../stores/connectionStore";
+import { useTerminalStore } from "../stores/terminalStore";
 import { showAlert } from "../stores/uiStore";
 
 // What the desktop's scan_project_context returns; passed back to ai_shell_command as is.
@@ -45,23 +44,20 @@ const errorText = (err: unknown, fallback: string) =>
 export default function TerminalScreen({ active = true }: { active?: boolean }) {
   const status = useConnectionStore((s) => s.status);
   const activeProject = useConnectionStore((s) => s.activeProject);
+  const projects = useConnectionStore((s) => s.availableProjects);
   const remoteTerminals = useConnectionStore((s) => s.remoteTerminals);
   const invoke = useConnectionStore((s) => s.invoke);
 
-  const terminals = useTerminalStore((s) => s.terminals);
-  const activeTerminalId = useTerminalStore((s) => s.activeTerminalId);
+  const ready = useConnectionStore((s) => s.hasReceivedInitialStatus);
+  const [activeTerminalId, setActiveTerminal] = useState<string | null>(null);
   const spawnTerminal = useTerminalStore((s) => s.spawnTerminal);
   const killTerminal = useTerminalStore((s) => s.killTerminal);
-  const setActiveTerminal = useTerminalStore((s) => s.setActiveTerminal);
   const sendInput = useTerminalStore((s) => s.sendInput);
-  const attachRemoteTerminal = useTerminalStore((s) => s.attachRemoteTerminal);
-  const detachRemoteTerminal = useTerminalStore((s) => s.detachRemoteTerminal);
 
   const [input, setInput] = useState("");
   const [commandHistory, setCommandHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [spawning, setSpawning] = useState(false);
-  const [showRemoteTerminals, setShowRemoteTerminals] = useState(false);
 
   // Smart Shell: describe a command in words, the desktop's AI writes it.
   const [showNLT, setShowNLT] = useState(false);
@@ -72,7 +68,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
 
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const xterms = useRef(new Map<string, RemoteXtermHandle>());
+  const terminalRef = useRef<RemoteXtermHandle>(null);
   const autoLaunched = useRef(false);
   const focusOnReturn = useRef<"input" | "terminal" | null>(null);
 
@@ -80,22 +76,16 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
   const projectPath = activeProject?.path || "";
 
   // Assistant terminals belong to the Assistant tab.
-  const shellTerminals = terminals.filter((t) => t.type === "shell");
+  const shellTerminals = remoteTerminals.filter((t) => t.type === "shell" && activeProject && belongsToProject(t, activeProject, projects));
   const currentTerminal =
-    shellTerminals.find((t) => t.id === activeTerminalId) ?? shellTerminals[shellTerminals.length - 1];
+    shellTerminals.find((t) => t.id === activeTerminalId) ?? shellTerminals[0];
   const currentId = currentTerminal?.id ?? null;
-
-  // Desktop shells this phone is not showing yet.
-  const localTerminalIds = new Set(terminals.map((t) => t.id));
-  const availableRemoteTerminals = remoteTerminals.filter(
-    (rt) => rt.type === "shell" && !localTerminalIds.has(rt.id)
-  );
 
   const openShell = useCallback(async () => {
     if (!projectPath) return false;
     setSpawning(true);
     try {
-      await spawnTerminal(projectPath);
+      setActiveTerminal(await spawnTerminal(projectPath));
       return true;
     } catch (err) {
       showAlert("Error", errorText(err, "Failed to start a terminal"));
@@ -108,10 +98,10 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
   // Open a shell the first time the tab is shown.
   const shellCount = shellTerminals.length;
   useEffect(() => {
-    if (!active || !projectPath || !isConnected || autoLaunched.current) return;
+    if (!active || !ready || !projectPath || !isConnected || autoLaunched.current) return;
     autoLaunched.current = true;
     if (shellCount === 0) openShell();
-  }, [active, projectPath, isConnected, shellCount, openShell]);
+  }, [active, ready, projectPath, isConnected, shellCount, openShell]);
 
   // Leaving the tab drops the keyboard; coming back restores what was focused.
   useEffect(() => {
@@ -119,7 +109,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
       const target = focusOnReturn.current;
       focusOnReturn.current = null;
       if (target === "input") inputRef.current?.focus();
-      else if (target === "terminal" && currentId) xterms.current.get(currentId)?.focus();
+      else if (target === "terminal" && currentId) terminalRef.current?.focus();
       useConnectionStore.getState().requestStatus();
       return;
     }
@@ -152,21 +142,13 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
     if (await openShell()) haptics.impact("light");
   };
 
-  const handleCloseTerminal = async (terminal: MobileTerminal) => {
+  const handleCloseTerminal = async (id: string) => {
     haptics.impact("medium");
-    xterms.current.delete(terminal.id);
-    if (terminal.source === "remote") {
-      // Stop watching; it keeps running on the desktop.
-      detachRemoteTerminal(terminal.id);
-    } else {
-      await killTerminal(terminal.id);
+    try {
+      await killTerminal(id);
+    } catch (err) {
+      showAlert("Could not close terminal", String(err));
     }
-  };
-
-  const handleAttachRemoteTerminal = (remoteTerminal: RemoteTerminal) => {
-    attachRemoteTerminal(remoteTerminal);
-    setShowRemoteTerminals(false);
-    haptics.impact("light");
   };
 
   const handleSelect = (terminalId: string) => {
@@ -211,7 +193,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
 
   const handleClear = () => {
     if (!currentId) return;
-    xterms.current.get(currentId)?.clear();
+    terminalRef.current?.clear();
     useTerminalStore.getState().clearOutput(currentId);
     haptics.impact("light");
   };
@@ -237,12 +219,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
       setGenerated(result);
       haptics.notify("success");
     } catch (err) {
-      const message = errorText(err, "Failed to generate command");
-      showAlert(
-        "Error",
-        // With no key in the desktop's settings the command never gets one.
-        /api.?key/i.test(message) ? "No API key provided. Set your API key in Settings on the desktop." : message
-      );
+      showAlert("Error", errorText(err, "Failed to generate command"));
     } finally {
       setIsGenerating(false);
     }
@@ -274,32 +251,6 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
     );
   }
 
-  const remoteList = (
-    <>
-      <div className="mb-1 flex items-center gap-2">
-        <Monitor className="size-4 shrink-0 text-primary" />
-        <span className="text-sm font-medium text-foreground">Desktop Terminal Sessions</span>
-      </div>
-      <p className="mb-2 text-xs text-muted-foreground">Tap to attach to an existing desktop terminal</p>
-      <div className="flex flex-col gap-1">
-        {availableRemoteTerminals.map((rt) => (
-          <button
-            key={rt.id}
-            className="m-pressable flex min-h-11 items-center gap-2 rounded-lg bg-secondary px-2.5 py-1.5 text-left"
-            onClick={() => handleAttachRemoteTerminal(rt)}
-          >
-            <TerminalIcon className="size-3.5 shrink-0 text-foreground" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-foreground">{rt.title}</span>
-              <span className="block truncate text-xs text-muted-foreground">{rt.cwd}</span>
-            </span>
-            <Link className="size-3.5 shrink-0 text-primary" />
-          </button>
-        ))}
-      </div>
-    </>
-  );
-
   return (
     <>
       <ProjectBar />
@@ -311,7 +262,6 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             <div className="flex flex-col gap-1">
               {shellTerminals.map((terminal) => {
                 const selected = terminal.id === currentId;
-                const remote = terminal.source === "remote";
                 return (
                   <div
                     key={terminal.id}
@@ -322,13 +272,9 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                       aria-current={selected}
                       onClick={() => handleSelect(terminal.id)}
                     >
-                      {remote ? (
-                        <Monitor className="size-3.5 shrink-0 text-primary" />
-                      ) : (
-                        <TerminalIcon
-                          className={cn("size-3.5 shrink-0", selected ? "text-foreground" : "text-muted-foreground")}
-                        />
-                      )}
+                      <TerminalIcon
+                        className={cn("size-3.5 shrink-0", selected ? "text-foreground" : "text-muted-foreground")}
+                      />
                       <span className="min-w-0 flex-1">
                         <span
                           className={cn("block truncate text-sm", selected ? "text-foreground" : "text-muted-foreground")}
@@ -336,14 +282,14 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                           {terminal.title}
                         </span>
                         <span className="block truncate text-xs text-muted-foreground">
-                          {remote ? "Connected to desktop terminal" : terminal.cwd}
+                          {terminal.cwd}
                         </span>
                       </span>
                     </button>
                     <button
                       className="m-pressable flex size-11 shrink-0 items-center justify-center text-muted-foreground"
-                      aria-label={remote ? `Detach ${terminal.title}` : `Close ${terminal.title}`}
-                      onClick={() => handleCloseTerminal(terminal)}
+                      aria-label={`Close ${terminal.title}`}
+                      onClick={() => handleCloseTerminal(terminal.id)}
                     >
                       <X className="size-4" />
                     </button>
@@ -361,7 +307,6 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             >
               New Shell
             </MButton>
-            {availableRemoteTerminals.length > 0 && <div className="mt-5">{remoteList}</div>}
           </div>
         </aside>
 
@@ -371,7 +316,6 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none md:hidden">
               {shellTerminals.map((terminal) => {
                 const selected = terminal.id === currentId;
-                const remote = terminal.source === "remote";
                 return (
                   <div
                     key={terminal.id}
@@ -382,21 +326,17 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                       aria-current={selected}
                       onClick={() => handleSelect(terminal.id)}
                     >
-                      {remote ? (
-                        <Monitor className="size-3.5 shrink-0 text-primary" />
-                      ) : (
-                        <TerminalIcon
-                          className={cn("size-3.5 shrink-0", selected ? "text-foreground" : "text-muted-foreground")}
-                        />
-                      )}
+                      <TerminalIcon
+                        className={cn("size-3.5 shrink-0", selected ? "text-foreground" : "text-muted-foreground")}
+                      />
                       <span className={cn("truncate text-sm", selected ? "text-foreground" : "text-muted-foreground")}>
                         {terminal.title}
                       </span>
                     </button>
                     <button
                       className="m-pressable flex h-9 w-9 shrink-0 items-center justify-center text-muted-foreground"
-                      aria-label={remote ? `Detach ${terminal.title}` : `Close ${terminal.title}`}
-                      onClick={() => handleCloseTerminal(terminal)}
+                      aria-label={`Close ${terminal.title}`}
+                      onClick={() => handleCloseTerminal(terminal.id)}
                     >
                       <X className="size-3.5" />
                     </button>
@@ -409,7 +349,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                 <>
                   <span className="shrink-0 text-sm font-medium text-foreground">{currentTerminal.title}</span>
                   <span className="truncate text-xs text-muted-foreground">
-                    {currentTerminal.source === "remote" ? "Connected to desktop terminal" : currentTerminal.cwd}
+                    {currentTerminal.cwd}
                   </span>
                 </>
               )}
@@ -417,41 +357,20 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             {currentTerminal && (
               <IconButton icon={Eraser} label="Clear" className="text-muted-foreground" {...keyTap(handleClear)} />
             )}
-            {availableRemoteTerminals.length > 0 && (
-              <IconButton
-                icon={Link}
-                label="Desktop Terminal Sessions"
-                aria-expanded={showRemoteTerminals}
-                className={cn("text-primary md:hidden", showRemoteTerminals && "bg-secondary")}
-                onClick={() => {
-                  if (!showRemoteTerminals) useConnectionStore.getState().requestStatus();
-                  setShowRemoteTerminals(!showRemoteTerminals);
-                }}
-              />
-            )}
             <IconButton icon={Plus} label="New Shell" className="md:hidden" disabled={spawning} onClick={handleNewTerminal} />
           </div>
 
-          {showRemoteTerminals && availableRemoteTerminals.length > 0 && (
-            <div className="max-h-[45%] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-card p-3 md:hidden">
-              {remoteList}
-            </div>
-          )}
 
-          {/* One emulator per terminal stays mounted, so each keeps its scrollback. */}
           <div className="flex min-h-0 flex-1 flex-col" onClickCapture={handleKeyBarClick}>
-            {shellTerminals.map((terminal) => (
+            {currentId && (
               <RemoteXterm
-                key={terminal.id}
-                ref={(handle) => {
-                  if (handle) xterms.current.set(terminal.id, handle);
-                  else xterms.current.delete(terminal.id);
-                }}
-                terminalId={terminal.id}
-                className={terminal.id === currentId ? "min-h-0 flex-1" : "hidden"}
+                key={currentId}
+                ref={terminalRef}
+                terminalId={currentId}
+                className="min-h-0 flex-1"
                 keyBar
               />
-            ))}
+            )}
             {shellTerminals.length === 0 &&
               (spawning ? (
                 <div className="flex flex-1 items-center justify-center">
@@ -463,16 +382,6 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                     <MButton icon={<Plus className="size-4" />} onClick={handleNewTerminal}>
                       New Shell
                     </MButton>
-                    {availableRemoteTerminals.length > 0 && (
-                      <MButton
-                        variant="outline"
-                        className="md:hidden"
-                        icon={<Link className="size-4" />}
-                        onClick={() => setShowRemoteTerminals(true)}
-                      >
-                        Desktop Terminal Sessions
-                      </MButton>
-                    )}
                   </div>
                 </EmptyState>
               ))}
@@ -487,6 +396,8 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               <textarea
                 className="block min-h-16 w-full resize-none rounded-xl border border-input bg-background p-3 text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
                 placeholder="Describe what you want to do..."
+                autoCorrect="on"
+                spellCheck
                 value={aiInput}
                 onChange={(e) => setAiInput(e.target.value)}
                 rows={2}
@@ -521,7 +432,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             </div>
           )}
 
-          {/* A friendlier way to type than the emulator: history, no autocorrect, send on return. */}
+          {/* A friendlier way to type than the emulator: history and send on return. */}
           <form
             className="flex shrink-0 items-center border-t border-border bg-card pl-1 pr-1"
             onSubmit={(e) => {
@@ -551,7 +462,11 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                 setHistoryIndex(-1);
               }}
               onKeyDown={(e) => {
-                if (e.key === "ArrowUp") {
+                if (e.metaKey && e.key === "Backspace") {
+                  e.preventDefault();
+                  setInput("");
+                  setHistoryIndex(-1);
+                } else if (e.key === "ArrowUp") {
                   e.preventDefault();
                   handleHistoryUp();
                 } else if (e.key === "ArrowDown") {
@@ -561,9 +476,9 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               }}
               placeholder="Enter command..."
               autoCapitalize="none"
-              autoCorrect="off"
+              autoCorrect="on"
               autoComplete="off"
-              spellCheck={false}
+              spellCheck
               enterKeyHint="send"
               disabled={!currentId}
             />

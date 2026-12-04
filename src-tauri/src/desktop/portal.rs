@@ -41,18 +41,6 @@ struct ProjectInfo {
     folders: Option<Vec<ProjectFolderInfo>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-struct TerminalInfo {
-    id: String,
-    title: String,
-    cwd: String,
-    #[serde(rename = "type")]
-    terminal_type: String,
-    /// Started from a phone, so a phone may close it for good (not just stop watching).
-    #[serde(rename = "spawnedByPhone")]
-    spawned_by_phone: bool,
-}
-
 struct Client {
     tx: mpsc::UnboundedSender<String>,
     /// Linked device this connection authenticated as; None until paired/resumed.
@@ -70,9 +58,6 @@ struct Inner {
     theme: Mutex<Value>,
     listening: AtomicBool,
     next_client: AtomicU64,
-    /// Terminals that phones started. They have no window on the desktop, so
-    /// the phone is the only place to close them.
-    phone_terminals: Mutex<HashSet<String>>,
     /// When recent wrong-passphrase attempts happened, to slow down guessing.
     failed_pairings: Mutex<VecDeque<Instant>>,
 }
@@ -163,7 +148,6 @@ impl Portal {
                 theme: Mutex::new(json!({ "theme": "dark" })),
                 listening: AtomicBool::new(false),
                 next_client: AtomicU64::new(1),
-                phone_terminals: Mutex::new(HashSet::new()),
                 failed_pairings: Mutex::new(VecDeque::new()),
             }),
             accept_task: Mutex::new(None),
@@ -271,7 +255,6 @@ impl Portal {
     /// Start forwarding a terminal's output to one client (or to all paired
     /// clients), beginning with whatever it has printed so far.
     pub fn watch_terminal(&self, terminal_id: &str, client_id: Option<u64>, buffer: Option<&Mutex<Vec<u8>>>) {
-        self.inner.phone_terminals.lock().insert(terminal_id.to_string());
         watch_terminal(&self.inner, terminal_id, client_id, buffer, true);
     }
 
@@ -542,7 +525,7 @@ fn handle_message(inner: &Arc<Inner>, state: &Arc<AppState>, client_id: u64, mes
             inner.pending.lock().insert(id, client_id);
             let mut forwarded = message.clone();
             forwarded["clientId"] = json!(client_id);
-            let _ = inner.app.emit("portal-command", forwarded);
+            let _ = inner.app.emit_to("main", "portal-command", forwarded);
         }
 
         "terminal_input" => {
@@ -584,10 +567,7 @@ fn handle_message(inner: &Arc<Inner>, state: &Arc<AppState>, client_id: u64, mes
             for client in inner.clients.lock().values_mut() {
                 client.terminals.remove(&terminal_id);
             }
-            let removed = state.terminals.lock().remove(&terminal_id);
-            if let Some(terminal) = removed {
-                super::kill_terminal_process(terminal);
-            }
+            super::close_terminals(&inner.app, state, [terminal_id]);
         }
 
         // The frontend owns the project tabs.
@@ -617,21 +597,7 @@ fn status_update(inner: &Inner, state: &AppState) -> Value {
         })
         .collect();
 
-    let terminals: Vec<TerminalInfo> = {
-        let terminals = state.terminals.lock();
-        let mut by_phone = inner.phone_terminals.lock();
-        // Forget the ones that have exited.
-        by_phone.retain(|id| terminals.contains_key(id));
-        terminals.iter()
-            .map(|(id, t)| TerminalInfo {
-                id: id.clone(),
-                title: t.title.clone(),
-                cwd: t.cwd.clone(),
-                terminal_type: t.terminal_type.clone(),
-                spawned_by_phone: by_phone.contains(id),
-            })
-            .collect()
-    };
+    let terminals = super::terminal_list(state);
 
     let theme = inner.theme.lock().clone();
     json!({

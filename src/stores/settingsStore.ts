@@ -198,6 +198,10 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'orca-settings',
+      // Cleared optional AI fields are omitted from JSON, including on key removal.
+      merge: (saved, current) => ({
+        ...current, aiApiKey: undefined, aiModel: undefined, ...(saved as Partial<SettingsState>),
+      }),
       onRehydrateStorage: () => (state) => {
         // Migrate removed tokyo theme to dark
         if (state && (state.theme as string) === 'tokyo') {

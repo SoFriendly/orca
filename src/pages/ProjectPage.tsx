@@ -1,3 +1,4 @@
+import { belongsToProject, type TerminalSession } from "@/lib/terminalSessions";
 import { useEffect, useLayoutEffect, useState, useRef, useCallback, type WheelEvent } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -1230,13 +1231,59 @@ export default function ProjectPage() {
     prevProjectIdRef.current = projectId;
   }, [projectId]);
 
-  // Auto-start terminals when project loads
+  // The PTY already exists when a phone creates a tab. Subscribe before the
+  // initial read so opening a project during a spawn also picks it up.
   useEffect(() => {
-    if (currentProject && !terminalsStarted.current) {
-      terminalsStarted.current = true;
-      startTerminals(currentProject.path);
+    if (!currentProject || currentProject.id !== projectId) return;
+    let disposed = false;
+    let revision = 0;
+    let seen = new Set<string>();
+    const refresh = async () => {
+      const version = ++revision;
+      const sessions = await invoke<TerminalSession[]>("list_terminals");
+      if (disposed || version !== revision) return;
+      const shared = sessions.filter((t) => t.spawnedByPhone && belongsToProject(t, currentProject, projects));
+      const live = new Map(shared.map((t) => [t.id, t]));
+      if (shared.some((t) => !seen.has(t.id))) setShowAssistantPanel(true);
+      seen = new Set(live.keys());
+      setTerminalTabs((tabs) => {
+        // Desktop-created tabs keep their local ID while their PTY starts.
+        const kept = tabs.filter((t) => t.id !== t.terminalId || live.has(t.id));
+        const known = new Set(kept.map((t) => t.terminalId));
+        const added = shared.filter((s) => !known.has(s.id));
+        return [...kept.map((t) => {
+          const session = live.get(t.id);
+          return session && session.title !== t.name ? { ...t, name: session.title } : t;
+        }), ...added.map((s) => ({
+          id: s.id, terminalId: s.id, name: s.title, cwd: s.cwd,
+          command: "", isAssistant: s.type === "assistant",
+        }))];
+      });
+      if (!terminalsStarted.current) {
+        terminalsStarted.current = true;
+        if (!shared.length) createNewTab(currentProject.path);
+      }
+    };
+    const listeners = Promise.all([
+      listen("terminals-changed", () => { refresh().catch(console.error); }),
+      listen<string>("terminal-exited", ({ payload }) => {
+        if (disposed) return;
+        setTerminalTabs((tabs) => tabs.filter((t) => t.terminalId !== payload));
+        setUtilityTerminalId((id) => id === payload ? "closed" : id);
+      }),
+    ]);
+    listeners.then(() => { if (!disposed) return refresh(); }).catch(console.error);
+    return () => {
+      disposed = true;
+      listeners.then((off) => off.forEach((fn) => fn()));
+    };
+  }, [projectId, currentProject, projects]);
+
+  useEffect(() => {
+    if (!terminalTabs.some((t) => t.id === activeTabId)) {
+      setActiveTabId(terminalTabs[0]?.id ?? null);
     }
-  }, [currentProject]);
+  }, [terminalTabs, activeTabId]);
 
   // Initialize shell cwd when project loads (only for single-folder projects)
   useEffect(() => {
@@ -1668,6 +1715,8 @@ export default function ProjectPage() {
 
   const finishEditingTab = () => {
     if (editingTabId && editingTabName.trim()) {
+      const id = terminalTabs.find((t) => t.id === editingTabId)?.terminalId;
+      if (id) invoke("rename_terminal", { id, title: editingTabName.trim() }).catch(console.error);
       setTerminalTabs(prev =>
         prev.map(tab =>
           tab.id === editingTabId ? { ...tab, name: editingTabName.trim() } : tab
@@ -1767,24 +1816,6 @@ export default function ProjectPage() {
         container.scrollLeft += event.deltaY;
         event.preventDefault();
       }
-    }
-  };
-
-  const startTerminals = async (projectPath: string) => {
-    try {
-      // In production builds, the Tauri backend may not be fully ready when the
-      // page first loads. Wait a moment for the backend to initialize.
-      // This ping also ensures IPC is working before we try to spawn terminals.
-      await invoke("debug_log", { message: "Backend ready check" });
-
-      // Small additional delay to ensure window is visible and layout has settled
-      await new Promise(resolve => setTimeout(resolve, 150));
-
-      // Utility terminal will spawn itself when its Terminal component mounts
-      // Just create the first AI terminal tab
-      await createNewTab(projectPath);
-    } catch (error) {
-      console.error("Failed to start terminals:", error);
     }
   };
 
@@ -2540,7 +2571,7 @@ export default function ProjectPage() {
                     onClick={() => !draggingTabId && setActiveTabId(tab.id)}
                     onMouseDown={(event) => handleTabMouseDown(event, tab.id)}
                   >
-                    {tab.command === "" ? (
+                    {!tab.isAssistant ? (
                       <TerminalIcon className="h-3.5 w-3.5 shrink-0" />
                     ) : (
                       <Bot className="h-3.5 w-3.5 shrink-0" />
@@ -2639,6 +2670,8 @@ export default function ProjectPage() {
                 {tab.cwd ? (
                   <Terminal
                     id={tab.terminalId || undefined}
+                    projectId={currentProject.id}
+                    title={tab.name}
                     command={tab.command}
                     cwd={tab.cwd}
                     onTerminalReady={(terminalId) => handleTerminalReady(tab.id, terminalId)}
@@ -3029,6 +3062,7 @@ export default function ProjectPage() {
               ) : (
                 <SmartShell
                   key={currentProject.path}
+                  projectId={currentProject.id}
                   cwd={shellCwd || currentProject.path}
                   terminalId={utilityTerminalId}
                   onTerminalReady={(id) => setUtilityTerminalId(id)}

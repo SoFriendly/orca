@@ -25,6 +25,9 @@ export interface ScreenMenu {
 }
 
 interface UiStore {
+  ctrl: boolean;
+  shift: boolean;
+  toggleModifier: (key: "ctrl" | "shift") => void;
   tab: TabId;
   screenMenu: ScreenMenu | null;
   setScreenMenu: (menu: ScreenMenu | null) => void;
@@ -39,6 +42,9 @@ interface UiStore {
 let nextDialog = 1;
 
 export const useUiStore = create<UiStore>((set) => ({
+  ctrl: false,
+  shift: false,
+  toggleModifier: (key) => set((state) => ({ [key]: !state[key] })),
   tab: "projects",
   sheet: null,
   dialogs: [],

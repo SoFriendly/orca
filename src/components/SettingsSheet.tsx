@@ -980,16 +980,6 @@ export default function SettingsSheet({ open, onOpenChange }: SettingsSheetProps
                           onCheckedChange={setAutoCommitMessage}
                         />
                       </div>
-
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-sm font-medium">Analysis Deep Scan</p>
-                          <p className="text-xs text-muted-foreground">
-                            Enables semantic code analysis for better context awareness (Higher token usage).
-                          </p>
-                        </div>
-                        <Switch checked={false} disabled />
-                      </div>
                     </div>
                   </section>
                 </div>

@@ -6,7 +6,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { ImageAddon } from "@xterm/addon-image";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { DELETE_INPUT_LINE } from "@/lib/terminalSessions";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -29,6 +29,8 @@ const THEME_BACKGROUNDS = {
 
 interface TerminalProps {
   id?: string;
+  projectId?: string;
+  title?: string;
   command?: string;
   args?: string[];
   cwd: string;
@@ -111,13 +113,14 @@ const TERMINAL_THEMES: Record<string, ITheme> = {
   },
 };
 
-export default function Terminal({ id, command = "", args, cwd, onTerminalReady, onCwdChange, visible = true, autoFocusOnWindowFocus = false, isAssistant }: TerminalProps) {
+export default function Terminal({ id, projectId, title, command = "", args, cwd, onTerminalReady, onCwdChange, visible = true, autoFocusOnWindowFocus = false, isAssistant }: TerminalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<XTerm | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const linkProviderRef = useRef<FilePathLinkProvider | null>(null);
   const [terminalId, setTerminalId] = useState<string | null>(null);
+  const mountedRef = useRef(false);
   const hasInitializedRef = useRef(false);
   const theme = useSettingsStore((state) => state.theme);
   const customTheme = useSettingsStore((state) => state.customTheme);
@@ -397,7 +400,7 @@ export default function Terminal({ id, command = "", args, cwd, onTerminalReady,
           if (!isMac && e.ctrlKey && e.key === 'c') { const s = copyText(); if (s) { navigator.clipboard.writeText(s); return false; } return true; }
           if (!isMac && e.ctrlKey && e.key === 'v') return true;
           if (isMac) {
-            if (e.metaKey && e.key === 'Backspace') { terminal.input('\x15'); return false; }
+            if (e.metaKey && e.key === 'Backspace') { e.preventDefault(); terminal.input(DELETE_INPUT_LINE); return false; }
             if (e.metaKey && e.key === 'ArrowLeft') { terminal.input('\x01'); return false; }
             if (e.metaKey && e.key === 'ArrowRight') { terminal.input('\x05'); return false; }
             if (e.altKey && e.key === 'Backspace') { terminal.input('\x17'); return false; }
@@ -418,7 +421,7 @@ export default function Terminal({ id, command = "", args, cwd, onTerminalReady,
 
       await new Promise(r => requestAnimationFrame(r));
       await new Promise(r => requestAnimationFrame(r));
-      if (cancelled) { terminal.dispose(); terminalRef.current = null; fitAddonRef.current = null; return; }
+      if (!mountedRef.current) { terminal.dispose(); terminalRef.current = null; fitAddonRef.current = null; return; }
 
       try { fitAddon.fit(); } catch {}
       const cols = terminal.cols >= 5 ? terminal.cols : 80;
@@ -430,7 +433,7 @@ export default function Terminal({ id, command = "", args, cwd, onTerminalReady,
         activeId = id;
       } else {
         try {
-          activeId = await invoke<string>("spawn_terminal", { shell: command, cwd, cols, rows, args: args || null, isAssistant: isAssistant || null });
+          activeId = await invoke<string>("spawn_terminal", { shell: command, cwd, projectId, title, cols, rows, args: args || null, isAssistant: isAssistant || null });
         } catch (e) {
           console.error("[Terminal] Spawn failed:", e);
           terminal.dispose(); terminalRef.current = null; fitAddonRef.current = null;
@@ -438,7 +441,7 @@ export default function Terminal({ id, command = "", args, cwd, onTerminalReady,
         }
       }
 
-      if (cancelled) {
+      if (!mountedRef.current) {
         if (!id) invoke("kill_terminal", { id: activeId }).catch(() => {});
         terminal.dispose(); terminalRef.current = null; fitAddonRef.current = null;
         return;
@@ -448,13 +451,29 @@ export default function Terminal({ id, command = "", args, cwd, onTerminalReady,
       onTerminalReady?.(activeId);
 
       // Connect PTY output
-      const unlisten = await listen<string>(`terminal-output-${activeId}`, (event) => {
-        const bin = atob(event.payload);
+      let replayed = false;
+      const unlisten = await getCurrentWindow().listen<string | { replay: string }>(`terminal-output-${activeId}`, ({ payload }) => {
+        if (typeof payload === "string") {
+          if (!replayed) return;
+        } else {
+          if (replayed) return;
+          replayed = true;
+        }
+        const bin = atob(typeof payload === "string" ? payload : payload.replay);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         if (onCwdChangeRef.current) { const p = extractOsc7Path(bin); if (p) onCwdChangeRef.current(p); }
         terminal.write(bytes);
       });
+
+      if (!mountedRef.current) {
+        unlisten();
+        terminal.dispose();
+        if (!id) invoke("kill_terminal", { id: activeId }).catch(() => {});
+        return;
+      }
+      invoke("replay_terminal", { id: activeId }).catch(() => {});
+      if (id) invoke("resize_terminal", { id, cols, rows }).catch(() => {});
 
       // Record commands to project history.
       // On Enter, read the terminal buffer line at the cursor and strip the prompt.
@@ -552,7 +571,9 @@ export default function Terminal({ id, command = "", args, cwd, onTerminalReady,
 
   // Cleanup only on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (cleanupRef.current) {
         cleanupRef.current();
         cleanupRef.current = null;

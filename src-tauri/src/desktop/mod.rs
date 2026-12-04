@@ -238,9 +238,8 @@ pub struct ContentSearchResult {
 pub struct TerminalState {
     pub master: Box<dyn portable_pty::MasterPty + Send>,
     pub writer: Box<dyn Write + Send>,
-    pub title: String,  // Command/title for display
-    pub cwd: String,    // Working directory
-    pub terminal_type: String,  // "shell" or "assistant"
+    pub info: TerminalInfo,
+    pub started: std::time::Instant,
     pub output_buffer: Arc<Mutex<Vec<u8>>>,  // Buffer for recent output (for mobile attach)
     pub child_pid: Option<u32>,  // PID of the child shell process for explicit cleanup
 }
@@ -255,6 +254,10 @@ pub struct TerminalInfo {
     pub cwd: String,
     #[serde(rename = "type")]
     pub terminal_type: String,
+    #[serde(rename = "projectId")]
+    pub project_id: Option<String>,
+    #[serde(rename = "spawnedByPhone")]
+    pub spawned_by_phone: bool,
 }
 
 // Git watcher state - holds the debouncer and stop signal
@@ -438,6 +441,9 @@ fn spawn_terminal(
     rows: Option<u16>,
     args: Option<Vec<String>>,
     is_assistant: Option<bool>,
+    project_id: Option<String>,
+    title: Option<String>,
+    from_mobile: Option<bool>,
     app_handle: tauri::AppHandle,
     state: tauri::State<Arc<AppState>>,
 ) -> Result<String, String> {
@@ -756,24 +762,24 @@ fn spawn_terminal(
                     // buffer lock is held across the forward so a phone attaching
                     // right now gets each chunk once: in its replay or live.
                     // Lock order: portal, then terminals, then a buffer.
-                    if *state_for_read.portal_enabled.lock() {
-                        let portal = state_for_read.portal.lock();
-                        let mut buf = output_buffer_clone.lock();
-                        buf.extend_from_slice(&buffer[..n]);
-                        // Trim if over max size (keep most recent data)
-                        if buf.len() > MAX_OUTPUT_BUFFER_SIZE {
-                            let excess = buf.len() - MAX_OUTPUT_BUFFER_SIZE;
-                            buf.drain(0..excess);
-                        }
-                        if let Some(portal) = portal.as_ref() {
-                            portal::forward_terminal_output(portal, &terminal_id, &buffer[..n]);
-                        }
+                    let forward = *state_for_read.portal_enabled.lock();
+                    let portal = state_for_read.portal.lock();
+                    let mut buf = output_buffer_clone.lock();
+                    buf.extend_from_slice(&buffer[..n]);
+                    if buf.len() > MAX_OUTPUT_BUFFER_SIZE {
+                        let excess = buf.len() - MAX_OUTPUT_BUFFER_SIZE;
+                        buf.drain(0..excess);
                     }
+                    if let Some(portal) = portal.as_ref().filter(|_| forward) {
+                        portal::forward_terminal_output(portal, &terminal_id, &buffer[..n]);
+                    }
+                    drop(portal);
 
                     // Use base64 encoding for efficient transfer (much smaller than JSON array)
                     let encoded = BASE64.encode(&buffer[..n]);
                     // Emit to terminal-specific event (for desktop Terminal component)
                     let _ = handle.emit(&event_name, &encoded);
+                    drop(buf);
                     // Also emit to generic event with terminal ID (for mobile forwarding)
                     let _ = handle.emit("terminal-output", serde_json::json!({
                         "terminalId": terminal_id,
@@ -788,21 +794,7 @@ fn spawn_terminal(
         }
     });
 
-    // Spawn thread to wait for child exit
-    let terminal_id_exit = id.clone();
-    let state_clone = state.inner().clone();
-    thread::spawn(move || {
-        let _ = child.wait();
-        state_clone.terminals.lock().remove(&terminal_id_exit);
-    });
-
-    // Determine title from shell command
-    let title = if shell.is_empty() {
-        "Shell".to_string()
-    } else {
-        // Use the command name as the title
-        shell.split_whitespace().next().unwrap_or("Shell").to_string()
-    };
+    let title = title.unwrap_or_else(|| shell.split_whitespace().next().unwrap_or("Shell").to_owned());
 
     // Determine terminal type based on command
     let terminal_type = if is_assistant == Some(true) {
@@ -822,14 +814,32 @@ fn spawn_terminal(
     let terminal_state = TerminalState {
         master: master_pty,
         writer,
-        title,
-        cwd: cwd.clone(),
-        terminal_type,
+        info: TerminalInfo {
+            id: id.clone(),
+            title,
+            cwd,
+            terminal_type,
+            project_id,
+            spawned_by_phone: from_mobile.unwrap_or(false),
+        },
+        started: std::time::Instant::now(),
         output_buffer,
         child_pid,
     };
 
     state.terminals.lock().insert(id.clone(), terminal_state);
+
+    terminals_changed(&app_handle, &state);
+    let terminal_id_exit = id.clone();
+    let state_clone = state.inner().clone();
+    thread::spawn(move || {
+        let _ = child.wait();
+        let removed = state_clone.terminals.lock().remove(&terminal_id_exit);
+        if removed.is_some() {
+            let _ = app_handle.emit("terminal-exited", terminal_id_exit);
+            terminals_changed(&app_handle, &state_clone);
+        }
+    });
 
     Ok(id)
 }
@@ -903,50 +913,77 @@ pub fn kill_terminal_process(terminal: TerminalState) {
 }
 
 #[tauri::command]
-fn kill_terminal(id: String, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
-    if let Some(terminal) = state.terminals.lock().remove(&id) {
-        kill_terminal_process(terminal);
-    }
+fn kill_terminal(id: String, app: tauri::AppHandle, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
+    close_terminals(&app, &state, [id]);
     Ok(())
 }
 
 #[tauri::command]
-fn kill_terminals(ids: Vec<String>, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
-    let mut terminals = state.terminals.lock();
+fn kill_terminals(ids: Vec<String>, app: tauri::AppHandle, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
+    close_terminals(&app, &state, ids);
+    Ok(())
+}
+
+fn close_terminals(app: &tauri::AppHandle, state: &AppState, ids: impl IntoIterator<Item = String>) {
+    let mut changed = false;
     for id in ids {
-        if let Some(terminal) = terminals.remove(&id) {
+        let removed = state.terminals.lock().remove(&id);
+        if let Some(terminal) = removed {
             kill_terminal_process(terminal);
+            let _ = app.emit("terminal-exited", id);
+            changed = true;
         }
     }
-    Ok(())
+    if changed {
+        terminals_changed(app, state);
+    }
 }
 
 #[tauri::command]
 fn list_terminals(state: tauri::State<Arc<AppState>>) -> Vec<TerminalInfo> {
+    terminal_list(&state)
+}
+
+fn terminal_list(state: &AppState) -> Vec<TerminalInfo> {
     let terminals = state.terminals.lock();
-    println!("[list_terminals] Found {} terminals", terminals.len());
-    terminals
-        .iter()
-        .map(|(id, t)| {
-            println!("[list_terminals] Terminal: {} title={} cwd={} type={}", id, t.title, t.cwd, t.terminal_type);
-            TerminalInfo {
-                id: id.clone(),
-                title: t.title.clone(),
-                cwd: t.cwd.clone(),
-                terminal_type: t.terminal_type.clone(),
-            }
-        })
-        .collect()
+    let mut sessions: Vec<_> = terminals.values().collect();
+    sessions.sort_by_key(|t| t.started);
+    sessions.into_iter().map(|t| t.info.clone()).collect()
+}
+
+fn terminals_changed(app: &tauri::AppHandle, state: &AppState) {
+    let _ = app.emit("terminals-changed", ());
+    if let Some(portal) = state.portal.lock().as_ref() {
+        if portal.connected_clients() > 0 {
+            portal.broadcast_status(state);
+        }
+    }
 }
 
 #[tauri::command]
-fn clear_terminals(state: tauri::State<Arc<AppState>>) {
-    let mut terminals = state.terminals.lock();
-    let all: Vec<TerminalState> = terminals.drain().map(|(_, t)| t).collect();
-    println!("[clear_terminals] Killing {} terminals", all.len());
-    for terminal in all {
-        kill_terminal_process(terminal);
+fn rename_terminal(id: String, title: String, app: tauri::AppHandle, state: tauri::State<Arc<AppState>>) {
+    if let Some(terminal) = state.terminals.lock().get_mut(&id) {
+        terminal.info.title = title;
     }
+    terminals_changed(&app, &state);
+}
+
+// The window subscribes first and ignores live data until this replay marker.
+// Holding the same buffer lock as the reader orders the marker between chunks.
+#[tauri::command]
+fn replay_terminal(id: String, window: tauri::Window, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
+    let terminals = state.terminals.lock();
+    let terminal = terminals.get(&id).ok_or("Terminal exited")?;
+    let buf = terminal.output_buffer.lock();
+    window.emit_to(window.label(), &format!("terminal-output-{}", id), serde_json::json!({
+        "replay": BASE64.encode(&buf[..])
+    })).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_terminals(app: tauri::AppHandle, state: tauri::State<Arc<AppState>>) {
+    let ids: Vec<_> = state.terminals.lock().keys().cloned().collect();
+    close_terminals(&app, &state, ids);
 }
 
 #[tauri::command]
@@ -3226,14 +3263,51 @@ fn portal_set_theme(theme: serde_json::Value, state: tauri::State<Arc<AppState>>
 
 /// Forward a terminal the phone just spawned to the phone that spawned it.
 #[tauri::command]
-fn portal_register_mobile_terminal(terminal_id: String, client_id: Option<u64>, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
-    if let Some(portal) = state.portal.lock().as_ref() {
-        let buffer = state.terminals.lock().get(&terminal_id).map(|t| t.output_buffer.clone());
-        portal.watch_terminal(&terminal_id, client_id, buffer.as_deref());
-        Ok(())
-    } else {
-        Err("Portal is not running".to_string())
+async fn portal_register_mobile_terminal(
+    terminal_id: String,
+    client_id: Option<u64>,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let info = {
+        let portal = state.portal.lock();
+        let portal = portal.as_ref().ok_or("Portal is not running")?;
+        let terminals = state.terminals.lock();
+        let terminal = terminals.get(&terminal_id).ok_or("Terminal exited")?;
+        portal.watch_terminal(&terminal_id, client_id, Some(&terminal.output_buffer));
+        terminal.info.clone()
+    };
+
+    // A phone can start a session even when the desktop is on the home screen.
+    let project = {
+        let db = state.database.lock();
+        match info.project_id {
+            Some(id) => db.get_project(&id)?,
+            None => db.get_all_projects()?.into_iter().find(|p| p.path == info.cwd),
+        }
+    };
+    if let Some(project) = project {
+        let path = format!("/project/{}", project.id);
+        let windows = app.webview_windows();
+        if windows.values().any(|w| w.url().is_ok_and(|url| url.path() == path)) {
+            return Ok(());
+        }
+        let mut config = app.config().app.windows[0].clone();
+        config.label = format!("project-{}", project.id);
+        if let Some(previous) = windows.get(&config.label) {
+            // A newly-created window may still be loading its project.
+            if previous.url().is_ok_and(|url| url.scheme() == "about") {
+                return Ok(());
+            }
+            // That window has since navigated to a different project.
+            config.label = format!("orca-{}", terminal_id);
+        }
+        config.url = tauri::WebviewUrl::App(path.trim_start_matches('/').into());
+        config.title = project.name;
+        tauri::WebviewWindowBuilder::from_config(&app, &config)
+            .and_then(|w| w.build()).map_err(|e| e.to_string())?;
     }
+    Ok(())
 }
 
 // AI Shell types
@@ -4265,6 +4339,8 @@ pub fn run() {
             list_terminals,
             clear_terminals,
             get_terminal_buffer,
+            replay_terminal,
+            rename_terminal,
             // Git
             is_git_repo,
             get_status,

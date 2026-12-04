@@ -1,0 +1,35 @@
+export interface TerminalSession {
+  id: string;
+  title: string;
+  cwd: string;
+  type: "shell" | "assistant";
+  projectId?: string | null;
+  spawnedByPhone?: boolean;
+}
+
+interface ProjectLocation {
+  id: string;
+  path: string;
+  folders?: { path: string }[] | null;
+}
+
+function normalizePath(path: string) {
+  const windows = /^[a-z]:[\\/]/i.test(path) || path.startsWith("\\\\");
+  return (windows ? path.split("\\").join("/").toLowerCase() : path).replace(/\/$/, "");
+}
+
+export function belongsToProject(session: TerminalSession, project: ProjectLocation, projects: ProjectLocation[] = []) {
+  if (session.projectId) return session.projectId === project.id;
+  // Older hosts report only cwd. A nested project's root wins over its parent.
+  const cwd = normalizePath(session.cwd);
+  const matchLength = (p: ProjectLocation) => Math.max(-1, ...[p.path, ...(p.folders ?? []).map((f) => f.path)]
+    .filter(Boolean)
+    .map(normalizePath)
+    .filter((root) => cwd === root || cwd.startsWith(root + "/"))
+    .map((root) => root.length));
+  const length = matchLength(project);
+  return length >= 0 && !projects.some((p) => p.id !== project.id && matchLength(p) >= length);
+}
+
+// Readline-style editors: move to the end, then erase back to the beginning.
+export const DELETE_INPUT_LINE = "\x05\x15";

@@ -1,3 +1,6 @@
+import { keyboardCorrection } from "../lib/keyboardCorrection";
+import { DELETE_INPUT_LINE } from "@/lib/terminalSessions";
+import { useConnectionStore } from "../stores/connectionStore";
 // A terminal running on the desktop, drawn here with xterm.js.
 import { createPortal } from "react-dom";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -10,6 +13,7 @@ import "@xterm/xterm/css/xterm.css";
 import { cn } from "@/lib/utils";
 import { hslToHex } from "@/lib/colorUtils";
 import { haptics, keyTap } from "../lib/platform";
+import { useUiStore } from "../stores/uiStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { useThemeStore, type ResolvedTheme } from "../stores/themeStore";
 
@@ -106,6 +110,47 @@ const FLICK = 14;
 /** Holding a direction repeats it, like a held key. */
 const REPEAT_DELAY = 380;
 const REPEAT_EVERY = 70;
+
+function BackspaceKey({ erase }: { erase: () => void }) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const stop = () => clearTimeout(timer.current);
+  useEffect(() => {
+    window.addEventListener("blur", stop);
+    document.addEventListener("visibilitychange", stop);
+    return () => {
+      stop();
+      window.removeEventListener("blur", stop);
+      document.removeEventListener("visibilitychange", stop);
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      aria-label="Backspace (hold to repeat)"
+      className="m-capsule-key touch-none"
+      onPointerDown={(e) => {
+        if (!e.isPrimary || e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        stop();
+        erase();
+        const repeat = () => {
+          erase();
+          timer.current = setTimeout(repeat, REPEAT_EVERY);
+        };
+        timer.current = setTimeout(repeat, REPEAT_DELAY);
+      }}
+      onPointerUp={stop}
+      onPointerCancel={stop}
+      onLostPointerCapture={stop}
+      onMouseDown={(e) => e.preventDefault()}
+      onTouchEnd={(e) => e.cancelable && e.preventDefault()}
+      onClick={(e) => { if (e.detail === 0) erase(); }}
+    >
+      ⌫
+    </button>
+  );
+}
 
 /** Diameter of the dial that opens under the thumb while the stick is held. */
 const DIAL = 104;
@@ -237,39 +282,23 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
-  const ctrlRef = useRef(false);
+  const ctrl = useUiStore((s) => s.ctrl);
+  const shift = useUiStore((s) => s.shift);
+  const toggleModifier = useUiStore((s) => s.toggleModifier);
   const tapRef = useRef<{ x: number; y: number; at: number } | null>(null);
-  const [ctrl, setCtrl] = useState(false);
   const theme = useThemeStore((s) => s.resolved);
   const light = useThemeStore((s) => s.light);
   const customTheme = useThemeStore((s) => s.customTheme);
 
-  const shiftRef = useRef(false);
-  const [shift, setShift] = useState(false);
-  const setShiftHeld = (held: boolean) => {
-    shiftRef.current = held;
-    setShift(held);
-  };
-  const setCtrlHeld = (held: boolean) => {
-    ctrlRef.current = held;
-    setCtrl(held);
-  };
-
-  // The modifiers are sticky: tap one, and it applies to the next key only.
-  // Ctrl turns a letter into its control code (a -> ^A ... z -> ^Z). Shift
-  // sends what a keyboard's Shift would with that key: Shift+Tab (which Claude
-  // Code and others use to cycle modes), Shift+arrows, a new line for Return,
-  // or the capital letter.
   const transmit = (data: string) => {
+    const { shift, ctrl } = useUiStore.getState();
     let out = data;
-    if (shiftRef.current) {
+    if (shift) {
       out = SHIFTED[data] ?? (data.length === 1 ? data.toUpperCase() : data);
-      setShiftHeld(false);
     }
-    if (ctrlRef.current && out.length === 1) {
+    if (ctrl && out.length === 1) {
       const code = out.toUpperCase().charCodeAt(0);
       if (code >= 64 && code <= 95) out = String.fromCharCode(code - 64);
-      setCtrlHeld(false);
     }
     useTerminalStore.getState().sendInput(terminalId, out);
   };
@@ -305,19 +334,67 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     term.open(host);
     termRef.current = term;
 
-    // Phone keyboards "help" in ways a shell doesn't want.
+    // Keep command casing while letting the phone keyboard correct words.
     const input = term.textarea;
     if (input) {
       input.setAttribute("autocapitalize", "none");
-      input.setAttribute("autocorrect", "off");
+      input.setAttribute("autocorrect", "on");
       input.setAttribute("autocomplete", "off");
-      input.setAttribute("spellcheck", "false");
+      input.setAttribute("spellcheck", "true");
     }
 
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.key !== "Backspace" || !event.metaKey || event.isComposing) return true;
+      event.preventDefault();
+      if (event.type === "keydown") transmitRef.current(DELETE_INPUT_LINE);
+      return false;
+    });
+    let beforeCorrection: string | undefined;
+    let imeEcho: string | undefined;
+    let echoTimer: ReturnType<typeof setTimeout>;
+    const ignoreImeEcho = (data: string) => {
+      imeEcho = data;
+      clearTimeout(echoTimer);
+      echoTimer = setTimeout(() => { imeEcho = undefined; }, 0);
+    };
+    // Some software keyboards repeat deletions through beforeinput without a keydown.
+    const beforeInput = (event: InputEvent) => {
+      beforeCorrection = undefined;
+      if (!input || event.isComposing) return;
+      if (event.inputType === "insertReplacementText") {
+        beforeCorrection = input.value;
+      } else if (event.inputType === "deleteContentBackward") {
+        // Let the keyboard update its own word context as well.
+        ignoreImeEcho("\x7f");
+        transmitRef.current("\x7f");
+      }
+    };
+    const afterInput = (event: InputEvent) => {
+      if (!input || beforeCorrection === undefined || event.inputType !== "insertReplacementText") return;
+      const before = beforeCorrection;
+      beforeCorrection = undefined;
+      const after = input.value;
+      const suffix = after.slice(input.selectionEnd);
+      if (!before.endsWith(suffix)) return;
+      const data = keyboardCorrection(before.slice(0, before.length - suffix.length), after.slice(0, input.selectionEnd));
+      if (data) useTerminalStore.getState().sendInput(terminalId, data);
+
+      // A keyCode 229 also schedules xterm's textarea-diff fallback on Android.
+      // The replacement above already includes its insertion or deletion.
+      if (after.length > before.length) ignoreImeEcho(after.replace(before, ""));
+      else if (after.length < before.length) ignoreImeEcho("\x7f");
+      else ignoreImeEcho(after);
+    };
+    input?.addEventListener("beforeinput", beforeInput);
+    input?.addEventListener("input", afterInput);
+    useConnectionStore.getState().attachTerminal(terminalId);
     const store = useTerminalStore.getState();
     for (const chunk of store.getOutput(terminalId)) term.write(chunk);
     const unsubscribe = store.subscribe(terminalId, (chunk) => term.write(chunk));
-    const onData = term.onData((data) => transmitRef.current(data));
+    const onData = term.onData((data) => {
+      if (data !== imeEcho) transmitRef.current(data);
+      imeEcho = undefined;
+    });
 
     // Tell the desktop PTY our size whenever it really changes.
     let lastSize = "";
@@ -345,6 +422,9 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
 
     return () => {
       clearTimeout(resizeTimer);
+      clearTimeout(echoTimer);
+      input?.removeEventListener("beforeinput", beforeInput);
+      input?.removeEventListener("input", afterInput);
       observer.disconnect();
       onData.dispose();
       unsubscribe();
@@ -362,6 +442,17 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     });
     return () => cancelAnimationFrame(id);
   }, [theme, light, customTheme]);
+
+  const erase = (wholeLine = false) => {
+    // The shell's separate command field can hold focus while the bar is used.
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement) {
+      if (wholeLine) field.select();
+      document.execCommand("delete");
+    } else {
+      transmitRef.current(wholeLine ? DELETE_INPUT_LINE : "\x7f");
+    }
+  };
 
   const press = (data: string) => {
     haptics.selection();
@@ -395,7 +486,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
             <button
               {...keyTap(() => {
                 haptics.selection();
-                setCtrlHeld(!ctrlRef.current);
+                toggleModifier("ctrl");
               })}
               aria-pressed={ctrl}
               className={cn("m-capsule-key", ctrl && "m-capsule-key-on")}
@@ -405,7 +496,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
             <button
               {...keyTap(() => {
                 haptics.selection();
-                setShiftHeld(!shiftRef.current);
+                toggleModifier("shift");
               })}
               aria-pressed={shift}
               className={cn("m-capsule-key", shift && "m-capsule-key-on")}
@@ -415,6 +506,14 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
           </div>
           <div className="m-capsule min-w-0 flex-1 overflow-hidden">
             <div className="m-capsule-scroll scrollbar-none">
+            <BackspaceKey erase={() => erase()} />
+            <button
+              {...keyTap(() => erase(true))}
+              aria-label="Delete input line (Command Backspace)"
+              className="m-capsule-key"
+            >
+              ⌘⌫
+            </button>
             {KEYS.map((key) => (
               <button
                 key={key.label}

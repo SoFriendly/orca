@@ -28,6 +28,7 @@ interface ProjectContext {
 }
 
 interface SmartShellProps {
+  projectId?: string;
   cwd: string;
   terminalId?: string | null;
   onTerminalReady?: (id: string) => void;
@@ -39,6 +40,7 @@ interface SmartShellProps {
 }
 
 export default function SmartShell({
+  projectId,
   cwd,
   terminalId,
   onTerminalReady,
@@ -340,6 +342,7 @@ export default function SmartShell({
         <div className="absolute inset-0">
           <Terminal
             id={internalTerminalId || undefined}
+            projectId={projectId}
             command=""
             cwd={cwd}
             onTerminalReady={handleTerminalReady}

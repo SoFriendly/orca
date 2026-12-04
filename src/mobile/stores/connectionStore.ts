@@ -1,3 +1,4 @@
+import type { TerminalSession } from "@/lib/terminalSessions";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { remote, base64ToBytes, type RemoteMessage } from "../lib/remote";
@@ -31,15 +32,6 @@ export interface DesktopProject {
   folders?: ProjectFolder[];
 }
 
-export interface RemoteTerminal {
-  id: string;
-  title: string;
-  cwd: string;
-  type: "shell" | "assistant";
-  /** Started from a phone (this one or another): closing it ends it, since the desktop has no window for it. */
-  spawnedByPhone?: boolean;
-}
-
 export interface PairingTarget {
   host: string;
   port: number;
@@ -63,7 +55,7 @@ interface ConnectionStore {
   activePortalId: string | null;
   availableProjects: DesktopProject[];
   activeProject: DesktopProject | null;
-  remoteTerminals: RemoteTerminal[];
+  remoteTerminals: TerminalSession[];
   hasReceivedInitialStatus: boolean;
 
   connect: () => Promise<void>;
@@ -80,7 +72,6 @@ interface ConnectionStore {
   invoke: <T>(command: string, params?: Record<string, unknown>) => Promise<T>;
   sendTerminalInput: (terminalId: string, data: string) => void;
   attachTerminal: (terminalId: string, replay?: boolean) => void;
-  detachTerminal: (terminalId: string) => void;
 }
 
 // Reconnection belongs to the store: a bare socket is useless until
@@ -168,7 +159,7 @@ export const useConnectionStore = create<ConnectionStore>()(
 
         autoReconnect = true;
         cancelReconnect();
-        set({ status: "connecting", error: null, needsPairing: false, hasReceivedInitialStatus: false });
+        set({ status: "connecting", error: null, needsPairing: false, hasReceivedInitialStatus: false, remoteTerminals: [] });
 
         try {
           await remote.connect(portal.host, portal.port);
@@ -233,7 +224,7 @@ export const useConnectionStore = create<ConnectionStore>()(
         autoReconnect = false;
         cancelReconnect();
         remote.disconnect();
-        set({ status: "pairing", error: null, needsPairing: false });
+        set({ status: "pairing", error: null, needsPairing: false, hasReceivedInitialStatus: false, remoteTerminals: [] });
         try {
           await remote.connect(target.host, target.port);
           const reply = remote.waitFor("pair_response");
@@ -368,9 +359,6 @@ export const useConnectionStore = create<ConnectionStore>()(
         remote.send({ type: "attach_terminal", terminalId, replay }).catch(() => {});
       },
 
-      detachTerminal: (terminalId) => {
-        remote.send({ type: "detach_terminal", terminalId }).catch(() => {});
-      },
     }),
     {
       name: "orca-mobile-connection",
@@ -389,7 +377,7 @@ function handleMessage(message: RemoteMessage) {
   switch (message.type) {
     case "status_update": {
       const projects = (message.projects as DesktopProject[]) || [];
-      const terminals = (message.terminals as RemoteTerminal[]) || [];
+      const terminals = (message.terminals as TerminalSession[]) || [];
       const activeId = message.activeProjectId as string | undefined;
       set((state) => ({
         availableProjects: projects,
@@ -397,10 +385,8 @@ function handleMessage(message: RemoteMessage) {
         hasReceivedInitialStatus: true,
         error: null,
         activeProject:
-          (activeId && projects.find((p) => p.id === activeId)) ||
-          // Keep the open project, refreshed, unless the desktop removed it.
-          (state.activeProject &&
-            (projects.find((p) => p.id === state.activeProject!.id) ?? state.activeProject)),
+          projects.find((p) => p.id === state.activeProject?.id) ??
+          projects.find((p) => p.id === activeId) ?? null,
         linkedPortals: state.linkedPortals.map((p) =>
           p.id === state.activePortalId ? { ...p, isOnline: true, lastSeen: Date.now() } : p
         ),
@@ -420,6 +406,8 @@ function handleMessage(message: RemoteMessage) {
     }
 
     case "project_changed": {
+      // Another phone (or a late acknowledgement) may refer to a different project.
+      if (get().activeProject) break;
       const project = get().availableProjects.find((p) => p.id === message.projectId);
       if (project) set({ activeProject: project });
       break;
