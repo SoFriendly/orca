@@ -51,6 +51,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { toggleCommitFiles } from "@/lib/toggleCommitFiles";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
@@ -2098,7 +2099,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     }
   };
 
-  const handleFileClick = (filePath: string, index: number, e: React.MouseEvent) => {
+  const handleFileClick = (filePath: string, index: number, e: React.MouseEvent | React.KeyboardEvent) => {
     e.stopPropagation();
 
     const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
@@ -2137,13 +2138,14 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     lastClickedIndex.current = index;
   };
 
-  const startEmptyAreaDragSelect = (e: React.MouseEvent) => {
+  const startEmptyAreaDragSelect = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
-    if (target.closest('[data-file-row],button,input,textarea,[role="checkbox"],[role="menuitem"],[data-slot="button"],a')) {
+    if (target.closest('[data-file-row],.select-text,button,input,label,textarea,[role="checkbox"],[role="menuitem"],[data-slot="button"],a')) {
       return;
     }
     e.preventDefault();
+    e.currentTarget.focus({ preventScroll: true });
     setSelectedFiles(new Set());
     setMarqueeBox({ left: e.clientX, top: e.clientY, width: 0, height: 0 });
     marqueeDragRef.current = {
@@ -2242,15 +2244,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
 
   const toggleFileToCommit = (path: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setFilesToCommit((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) {
-        next.delete(path);
-      } else {
-        next.add(path);
-      }
-      return next;
-    });
+    setFilesToCommit(prev => toggleCommitFiles(prev, [path]));
   };
 
   const getStatusColor = (status: string) => {
@@ -2339,14 +2333,20 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
               tabIndex={0}
               role="button"
               className={cn(
-                "relative -mx-2 flex items-center gap-2 rounded-full px-2 py-1.5 transition-colors cursor-pointer",
+                "relative -mx-2 flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors cursor-pointer",
                 isActive ? "bg-primary/10" : isSelected ? "bg-primary/20" : "hover:bg-muted/50"
               )}
               onClick={(e) => handleFileClick(diff.path, index, e)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === " ") {
                   e.preventDefault();
-                  handleFileClick(diff.path, index, e as unknown as React.MouseEvent);
+                  if (e.repeat) return;
+                  const paths = selectedFiles.has(diff.path) ? [...selectedFiles] : [diff.path];
+                  setFilesToCommit(prev => toggleCommitFiles(prev, paths));
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleFileClick(diff.path, index, e);
                 }
               }}
               onDoubleClick={() => {
@@ -3085,7 +3085,21 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
       {/* Scrollable content */}
       <ContextMenu>
       <ContextMenuTrigger asChild>
-      <ScrollArea className="flex-1 min-w-0" onMouseDown={viewMode === "changes" ? startEmptyAreaDragSelect : undefined}>
+      <ScrollArea
+        className="flex-1 min-w-0"
+        tabIndex={viewMode === "changes" ? 0 : undefined}
+        onMouseDown={viewMode === "changes" ? startEmptyAreaDragSelect : undefined}
+        onKeyDown={e => {
+          if (viewMode !== "changes" || !diffs.length || e.key.toLowerCase() !== "a") return;
+          if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+          const target = e.target as HTMLElement;
+          if (!e.currentTarget.contains(target) || target.closest('input:not([type="checkbox"]),textarea,select,[contenteditable="true"],.select-text')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedFiles(new Set(diffs.map(diff => diff.path)));
+          if (!target.matches("[data-file-row]")) fileRowRefs.current.get(0)?.focus({ preventScroll: true });
+        }}
+      >
         <div className="relative min-h-full px-4 pb-4 pt-4 min-w-0">
           {/* Changes View */}
           {viewMode === "changes" && (
@@ -3232,9 +3246,19 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
               {/* Unstaged Changes */}
               {unstagedChanges.length > 0 && (
                 <div className="mb-4">
-                  <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                    Unstaged Changes
-                  </h3>
+                  <label className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      className="h-3.5 w-3.5 accent-primary"
+                      aria-label="Include all changed files in commit"
+                      checked={filesToCommit.size === diffs.length}
+                      ref={input => {
+                        if (input) input.indeterminate = filesToCommit.size > 0 && filesToCommit.size < diffs.length;
+                      }}
+                      onChange={() => setFilesToCommit(prev => toggleCommitFiles(prev, diffs.map(diff => diff.path)))}
+                    />
+                    {diffs.length} changed {diffs.length === 1 ? "file" : "files"}
+                  </label>
                   <div className="space-y-0.5">
                     {unstagedChanges.map((diff, index) => FileItem({ diff, index }))}
                   </div>
