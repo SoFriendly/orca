@@ -39,6 +39,10 @@ export interface NativeTab {
 
 /** Decided once, before React mounts. */
 export let nativeChrome = false;
+export function useNativeChrome() {
+  return nativeChrome;
+}
+
 
 export async function initializeChrome() {
   if (isIOS) {
@@ -63,6 +67,7 @@ export interface NativeMenuItem {
 }
 
 interface NavButton {
+  image?: string;
   sfSymbol: string;
   anchor: "leading" | "trailing";
   label: string;
@@ -88,6 +93,7 @@ function syncButtons(show: boolean) {
         navigation: button.anchor,
         props: {
           sfSymbol: button.sfSymbol,
+          image: button.image,
           label: button.label,
           ...(button.tint ? { tint: button.tint } : {}),
           ...(button.menu.length ? { menu: button.menu } : {}),
@@ -190,6 +196,7 @@ export const setNativeTabBadge = (id: string, value?: string) => {
 export function useNativeButton(
   id: string,
   options: {
+    image?: string;
     sfSymbol: string;
     anchor: "leading" | "trailing";
     label: string;
@@ -203,7 +210,7 @@ export function useNativeButton(
   click.current = onClick;
   const select = useRef(onSelect);
   select.current = onSelect;
-  const { sfSymbol, anchor, label, tint } = options;
+  const { image, sfSymbol, anchor, label, tint } = options;
   const menuKey = JSON.stringify(options.menu ?? []);
 
   useEffect(() => {
@@ -216,6 +223,7 @@ export function useNativeButton(
       }).catch(() => {});
     }
     buttons.set(id, {
+      image,
       sfSymbol,
       anchor,
       label,
@@ -237,19 +245,20 @@ export function useNativeButton(
   useEffect(() => {
     const button = nativeChrome && buttons.get(id);
     if (!button) return;
-    const sameLook = button.sfSymbol === sfSymbol && button.tint === tint;
+    const sameLook = button.sfSymbol === sfSymbol && button.image === image && button.tint === tint;
     const sameMenu = JSON.stringify(button.menu) === menuKey;
     if (sameLook && sameMenu) return;
+    button.image = image;
     button.sfSymbol = sfSymbol;
     button.tint = tint;
     button.menu = JSON.parse(menuKey);
     if (!button.shown) return;
     updateComponent(id, {
-      ...(sameLook ? {} : { sfSymbol, ...(tint ? { tint } : {}) }),
+      ...(sameLook ? {} : { sfSymbol, image, ...(tint ? { tint } : {}) }),
       // An empty list clears the menu, so taps click again.
       ...(sameMenu ? {} : { menu: button.menu }),
     }).catch(() => {});
-  }, [id, sfSymbol, tint, menuKey]);
+  }, [id, sfSymbol, image, tint, menuKey]);
 }
 
 /** Call in anything that covers the screen: the native chrome steps aside for it. */

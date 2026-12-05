@@ -1,3 +1,4 @@
+import { previewOnMac } from "../lib/desktopSurface";
 // The Git tab: changed files and their diffs, commit, pull/push, branches,
 // history and stashes. Every command runs on the desktop.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -29,8 +30,8 @@ import { haptics, relativeTime, writeClipboard } from "../lib/platform";
 import { ProjectBar, ProjectGate } from "../components/common";
 import { Badge, IconButton, MButton, SectionLabel, Sheet, TextInput } from "../components/ui";
 import { RefreshScroll } from "../components/RefreshScroll";
-import { nativeChrome, primaryHex } from "../native/chrome";
-import { nativeSheets, useNativeSheet } from "../native/sheets";
+import { useNativeChrome, primaryHex } from "../native/chrome";
+import { useNativeSheets, useNativeSheet } from "../native/sheets";
 import { DiffView, MONO_FONT } from "./git/DiffView";
 
 const ProjectFiles = lazy(() => import("./git/ProjectFiles"));
@@ -483,7 +484,7 @@ function Stashes({ projectPath, stashes }: { projectPath: string; stashes: Stash
     }
   };
 
-  const useNative = nativeSheets();
+  const useNative = useNativeSheets();
   useNativeSheet(
     "stash-actions",
     !!selectedStash && useNative,
@@ -567,9 +568,14 @@ function Segment({ active, onClick, children }: { active: boolean; onClick: () =
 }
 
 function GitPanel({ projectPath }: { projectPath: string }) {
+  const nativeChrome=useNativeChrome();
   const project = useConnectionStore((s) => s.activeProject);
   const [viewer, setViewer] = useState<MobileFileTarget | null>(null);
-  const viewFile = (path: string) => setViewer({ path: resolveFilePath(path, projectPath) });
+  const openTarget = (file: MobileFileTarget) => {
+    if (useConnectionStore.getState().macDesktop && !file.line) void previewOnMac(file.path);
+    else setViewer(file);
+  };
+  const viewFile = (path: string) => openTarget({ path: resolveFilePath(path, projectPath) });
   const gitStatus = useGitStore((s) => s.status);
   const diffs = useGitStore((s) => s.diffs);
   const history = useGitStore((s) => s.history);
@@ -715,7 +721,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
         showAlert(
           "Error",
           text.startsWith("NESTED_REPO:")
-            ? `${text.slice("NESTED_REPO:".length)} is a git repository inside this one. Open Orca on the desktop to flatten it or add it as a submodule, or leave it out of the commit.`
+            ? `${text.slice("NESTED_REPO:".length)} is a git repository inside this one. Open Tailtop on the desktop to flatten it or add it as a submodule, or leave it out of the commit.`
             : text
         );
       }
@@ -784,7 +790,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
     });
   };
 
-  const useNativeFileSheet = nativeSheets();
+  const useNativeFileSheet = useNativeSheets();
   useNativeSheet(
     "file-actions",
     !!fileMenuTarget && useNativeFileSheet,
@@ -1059,7 +1065,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
       {tab !== "files" && errorBanner}
       {tab === "files" && project ? (
         <Suspense fallback={<Spinner className="m-auto size-5" />}>
-          <ProjectFiles project={project} onOpen={setViewer} onRefresh={() => refresh(projectPath, { quiet: true })} />
+          <ProjectFiles project={project} onOpen={openTarget} onRefresh={() => refresh(projectPath, { quiet: true })} />
         </Suspense>
       ) : sideBySide ? (
         <div className="flex min-h-0 flex-1 border-t border-border">

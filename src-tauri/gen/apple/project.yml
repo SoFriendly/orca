@@ -10,7 +10,7 @@ configs:
 settingGroups:
   app:
     base:
-      PRODUCT_NAME: Orca
+      PRODUCT_NAME: Tailtop
       PRODUCT_BUNDLE_IDENTIFIER: com.sofriendly.orca
       DEVELOPMENT_TEAM: 2H66PPM438
 targetTemplates:

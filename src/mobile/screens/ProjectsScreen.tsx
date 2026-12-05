@@ -300,7 +300,7 @@ export default function ProjectsScreen() {
           ) : (
             <div className="flex flex-col items-center py-8">
               <img src="/orca-icon.png" alt="" className="mb-4 size-16 rounded-2xl shadow-md" />
-              <h1 className="text-xl font-semibold text-foreground">Welcome to Orca</h1>
+              <h1 className="text-xl font-semibold text-foreground">Welcome to Tailtop</h1>
               <p className="mt-1.5 text-sm text-muted-foreground">Think in changes, not commands.</p>
             </div>
           )}
@@ -465,7 +465,7 @@ export default function ProjectsScreen() {
 
           {connected && loaded && sorted.length === 0 && (
             <p className="py-4 text-center text-sm text-muted-foreground">
-              No projects yet. Clone a repository or open one in Orca on your desktop.
+              No projects yet. Clone a repository or open one in Tailtop on your desktop.
             </p>
           )}
           {connected && !loaded && (

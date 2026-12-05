@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { ShortcutDock, ShortcutNavigation } from "./components/ShortcutNavigation";
+import { MouseCursor } from "./components/PointingStick";
 // The phone app. Orca on a phone is a remote for Orca on a computer: every
 // git command, terminal and assistant runs there and is driven from here.
 import { useEffect, useRef, lazy, Suspense } from "react";
@@ -14,6 +17,7 @@ import { DialogHost, NativeBarButtons } from "./components/ui";
 import { BranchPicker, ProjectSwitcher, useBarActions } from "./components/common";
 import ProjectsScreen from "./screens/ProjectsScreen";
 import ConnectSheet from "./screens/ConnectSheet";
+import DesktopSheet from "./screens/DesktopSheet";
 import SettingsSheet from "./screens/SettingsSheet";
 
 // xterm and the diff views are only needed once a project is open.
@@ -50,6 +54,17 @@ function MobileApp() {
   const activePortalId = useConnectionStore((s) => s.activePortalId);
   const projectPath = useConnectionStore((s) => s.activeProject?.path);
   const barActions = useBarActions();
+  const [dock,setDock]=useState<HTMLDivElement|null>(null);
+  useEffect(()=>{
+    if(!dock)return;
+    const size=()=>{
+      const edge=document.body.getBoundingClientRect().bottom-dock.getBoundingClientRect().top;
+      document.body.style.setProperty("--m-dock-edge",Math.max(0,edge)+"px");
+    };
+    const observer=new ResizeObserver(size);observer.observe(dock);observer.observe(document.body);size();
+    return()=>{observer.disconnect();document.body.style.removeProperty("--m-dock-edge");};
+  },[dock,tab,sheet]);
+
 
   // Terminals belong to one desktop; drop them when it changes or disconnects.
   useEffect(() => {
@@ -83,7 +98,7 @@ function MobileApp() {
   // Project tabs stay mounted once visited so terminals keep their scrollback
   // and running assistants aren't torn down by switching tabs.
   return (
-    <div className="m-app text-foreground">
+    <ShortcutDock.Provider value={dock}><div className="m-app text-foreground">
       <div className="flex min-h-0 flex-1 flex-col">
         {tab === "projects" && <ProjectsScreen />}
         <Suspense fallback={null}>
@@ -92,14 +107,27 @@ function MobileApp() {
           <Keep visible={tab === "terminal"}><TerminalScreen active={tab === "terminal"} /></Keep>
         </Suspense>
       </div>
+      {status==="connected" && <div className="m-shortcut-dock" ref={setDock}>
+        <div className="m-generic-shortcuts m-capsule-bar flex shrink-0 justify-end px-2 py-1.5">
+          <ShortcutNavigation onKeyboard={()=>{
+            const field=document.querySelector<HTMLElement>('[role=dialog] input:not([type=checkbox]),input[type=search]');
+            field?.focus();
+          }} onArrow={s=>{
+            const list=document.querySelector<HTMLElement>('[role=dialog] .overflow-y-auto') ?? [...document.querySelectorAll<HTMLElement>('.m-scroll')].find(el=>el.clientHeight);
+            list?.scrollBy({top:s.endsWith("A")?-70:s.endsWith("B")?70:0});
+          }}/>
+        </div>
+      </div>}
+      {status === "connected" && <MouseCursor />}
       <TabBar />
       <NativeBarButtons {...barActions} />
       <ProjectSwitcher />
       <BranchPicker />
       <ConnectSheet open={sheet === "connect"} onClose={closeSheet} />
       <SettingsSheet open={sheet === "settings"} onClose={closeSheet} />
+      {sheet === "desktop" && status === "connected" && <DesktopSheet key={useConnectionStore.getState().activePortalId} onClose={closeSheet} />}
       <DialogHost />
-    </div>
+    </div></ShortcutDock.Provider>
   );
 }
 

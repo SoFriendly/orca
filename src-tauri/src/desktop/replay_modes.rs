@@ -25,6 +25,7 @@ impl ReplayBuffer {
 #[derive(Default)]
 pub(super) struct Modes {
     pub alternate: bool,
+    pub title: String,
     protocol: Option<u16>,
     encoding: Option<u16>,
 }
@@ -40,6 +41,12 @@ impl Modes {
 }
 
 impl Perform for Modes {
+    fn osc_dispatch(&mut self, params: &[&[u8]], _: bool) {
+        if let [b"0" | b"2", title] = params {
+            self.title = String::from_utf8_lossy(title).into_owned();
+        }
+    }
+
     fn csi_dispatch(&mut self, params: &Params, prefix: &[u8], ignore: bool, action: u8) {
         if ignore || prefix != b"?" || !matches!(action, b'h' | b'l') {
             return;

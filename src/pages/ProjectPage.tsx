@@ -1,3 +1,4 @@
+import { AssistantIcon } from "@/components/icons/AssistantIcon";
 import { onTerminalWindowClose } from "@/lib/closeTerminalWindow";
 import { belongsToProject, type TerminalSession } from "@/lib/terminalSessions";
 import { useEffect, useLayoutEffect, useState, useRef, useCallback, type WheelEvent } from "react";
@@ -322,6 +323,7 @@ const getMonacoTheme = (appTheme: string): string => {
 };
 
 interface TerminalTab {
+  assistantCommand?: string;
   id: string;
   name: string;
   command: string;  // Command to run (empty for shell)
@@ -749,7 +751,7 @@ export default function ProjectPage() {
       const isMac = navigator.platform.toUpperCase().includes("MAC");
       const webview = new WebviewWindow(`orca-${Date.now()}`, {
         url: "/",
-        title: "Orca",
+        title: "Tailtop",
         width: 1200,
         height: 800,
         minWidth: 1024,
@@ -1255,7 +1257,7 @@ export default function ProjectPage() {
           return session && session.title !== t.name ? { ...t, name: session.title } : t;
         }), ...added.map((s) => ({
           id: s.id, terminalId: s.id, name: s.title, cwd: s.cwd,
-          command: "", isAssistant: s.type === "assistant",
+          command: "", assistantCommand: s.assistantCommand, isAssistant: s.type === "assistant",
         }))];
       });
       if (!terminalsStarted.current) {
@@ -1542,7 +1544,7 @@ export default function ProjectPage() {
 
     const filePath = await save({
       defaultPath: `${currentProject.name}.orca`,
-      filters: [{ name: "Orca Project", extensions: ["orca"] }],
+      filters: [{ name: "Tailtop Project", extensions: ["orca"] }],
       title: "Save Project",
     });
 
@@ -1581,7 +1583,7 @@ export default function ProjectPage() {
       id: a.id,
       name: a.name,
       command: a.command,
-      icon: <Bot className="h-4 w-4" />,
+      icon: <AssistantIcon identity={a.command} className="size-4" />,
       installed: installedAssistants.includes(a.command),
     }));
     options.push({
@@ -2455,7 +2457,7 @@ export default function ProjectPage() {
         ref={containerRef}
         className="relative z-10 flex flex-1 overflow-hidden pl-1.5 pr-2 pb-2 pt-12"
       >
-        <h1 className="sr-only">{currentProject.name} - Orca</h1>
+        <h1 className="sr-only">{currentProject.name} - Tailtop</h1>
         {/* Left sidebar - Git panel */}
         <div
           role="region"
@@ -2573,7 +2575,7 @@ export default function ProjectPage() {
                     {!tab.isAssistant ? (
                       <TerminalIcon className="h-3.5 w-3.5 shrink-0" />
                     ) : (
-                      <Bot className="h-3.5 w-3.5 shrink-0" />
+                      <AssistantIcon identity={tab.assistantCommand || tab.command || tab.name} className="size-3.5 shrink-0" />
                     )}
                     {editingTabId === tab.id ? (
                     <Input
@@ -2683,7 +2685,7 @@ export default function ProjectPage() {
                   <div className="flex h-full flex-col items-center justify-center p-8">
                     <div className="flex flex-col items-center text-center max-w-[280px]">
                       <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-muted/30 mb-4">
-                        <Bot className="h-7 w-7 text-muted-foreground/70" />
+                        <AssistantIcon identity={tab.assistantCommand || tab.command || tab.name} className="size-7 text-muted-foreground/70" />
                       </div>
                       <p className="text-sm font-medium text-muted-foreground mb-1">
                         Start {tab.name}

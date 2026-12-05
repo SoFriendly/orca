@@ -1,6 +1,7 @@
+import { AssistantIcon } from "@/components/icons/AssistantIcon";
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Bot, Terminal as TerminalIcon, Play } from "lucide-react";
+import { Bot, Play } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -136,11 +137,7 @@ export default function AssistantLauncher({
               disabled={!assistant.installed && assistant.id !== "shell"}
             >
               <div className="flex items-center gap-2">
-                {assistant.id === "shell" ? (
-                  <TerminalIcon className="h-3 w-3" />
-                ) : (
-                  <Bot className="h-3 w-3" />
-                )}
+                <AssistantIcon identity={assistant.id} className="size-4" />
                 <span>{assistant.name}</span>
                 {!assistant.installed && assistant.id !== "shell" && (
                   <span className="text-[10px] text-muted-foreground">(not installed)</span>

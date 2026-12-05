@@ -64,7 +64,7 @@ impl GitHubClient {
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, format!("Bearer {}", token).parse().unwrap());
         headers.insert(ACCEPT, "application/vnd.github+json".parse().unwrap());
-        headers.insert(USER_AGENT, "Orca-Git-Client".parse().unwrap());
+        headers.insert(USER_AGENT, "Tailtop-Git-Client".parse().unwrap());
         headers.insert("X-GitHub-Api-Version", "2022-11-28".parse().unwrap());
         headers
     }

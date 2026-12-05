@@ -6,15 +6,15 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { useThemeStore, type ThemeOption } from "../stores/themeStore";
 import { confirm, showAlert, useUiStore, type DefaultProjectTab } from "../stores/uiStore";
 import { primaryHex } from "../native/chrome";
-import { nativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
+import { useNativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
 import { haptics } from "../lib/platform";
 import { Sheet } from "../components/ui";
 import { AddDesktop, LinkedDesktops } from "./ConnectSheet";
 
 const THEMES: { id: ThemeOption; name: string; hint?: string; icon: typeof Sun }[] = [
   { id: "system", name: "Automatic", hint: "Light or dark, with your phone", icon: SunMoon },
-  { id: "tokyo", name: "Orca Indigo", icon: Sparkles },
-  { id: "dark", name: "Orca Purple", icon: Moon },
+  { id: "tokyo", name: "Tailtop Indigo", icon: Sparkles },
+  { id: "dark", name: "Tailtop Purple", icon: Moon },
   { id: "light", name: "Light", icon: Sun },
 ];
 
@@ -34,7 +34,7 @@ const DEFAULT_TABS: { id: DefaultProjectTab; name: string; hint: string; sfSymbo
     icon: Sparkles,
   },
   { id: "git", name: "Git", hint: "Open to changed files and history", sfSymbol: "arrow.trianglehead.branch", icon: GitBranch },
-  { id: "assistant", name: "Assistant", hint: "Open to coding assistants", sfSymbol: "sparkles", icon: Bot },
+  { id: "assistant", name: "Apps", hint: "Open to assistants and Mac windows", sfSymbol: "sparkles", icon: Bot },
   { id: "terminal", name: "Terminal", hint: "Open to shell terminals", sfSymbol: "apple.terminal", icon: Terminal },
 ];
 
@@ -184,14 +184,14 @@ function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void 
       id: "sync",
       kind: "toggle",
       label: "Use Desktop Theme",
-      detail: "Match the theme set in Orca on your computer",
+      detail: "Match the theme set in Tailtop on your computer",
       sfSymbol: "desktopcomputer",
       on: syncWithDesktop,
     },
     {
       id: "about",
       kind: "text",
-      label: `Orca ${version}\nThink in changes, not commands.`,
+      label: `Tailtop ${version}\nThink in changes, not commands.`,
     },
   ];
 
@@ -233,7 +233,7 @@ function NativeSettings({ open, onClose }: { open: boolean; onClose: () => void 
 }
 
 export default function SettingsSheet(props: { open: boolean; onClose: () => void }) {
-  return nativeSheets() ? <NativeSettings {...props} /> : <HtmlSettings {...props} />;
+  return useNativeSheets() ? <NativeSettings {...props} /> : <HtmlSettings {...props} />;
 }
 
 function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -360,7 +360,7 @@ function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void })
         <div className="flex items-center justify-between rounded-xl border border-border bg-card p-4">
           <div className="mr-4 min-w-0 flex-1">
             <div className="font-medium text-foreground">Sync with Desktop</div>
-            <div className="mt-0.5 text-xs text-muted-foreground">Use the theme set in Orca on your computer</div>
+            <div className="mt-0.5 text-xs text-muted-foreground">Use the theme set in Tailtop on your computer</div>
           </div>
           <Toggle
             label="Sync with Desktop"
@@ -377,7 +377,7 @@ function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void })
       <Section title="About" description="Think in changes, not commands.">
         <dl className="space-y-1 text-sm">
           {[
-            ["App", "Orca"],
+            ["App", "Tailtop"],
             ["Version", version || "-"],
             ["License", "MIT"],
           ].map(([key, value]) => (
@@ -388,7 +388,7 @@ function HtmlSettings({ open, onClose }: { open: boolean; onClose: () => void })
           ))}
         </dl>
         <p className="mt-5 rounded-xl bg-muted/50 p-4 text-xs text-muted-foreground">
-          Orca brings git, a terminal, and AI coding into one place. Visually track what your agent changes in
+          Tailtop brings git, a terminal, and AI coding into one place. Visually track what your agent changes in
           real-time and commit often with confidence.
         </p>
       </Section>

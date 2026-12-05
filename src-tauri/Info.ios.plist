@@ -3,10 +3,12 @@
 <!-- Merged into the iOS app's Info.plist. -->
 <plist version="1.0">
 <dict>
+	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
+	<key>UIFileSharingEnabled</key><true/>
 	<key>CFBundleDisplayName</key>
-	<string>Orca</string>
+	<string>Tailtop</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Orca uses the camera to scan the pairing code shown by Orca on your computer.</string>
+	<string>Tailtop uses the camera to scan the pairing code shown by Tailtop on your computer.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

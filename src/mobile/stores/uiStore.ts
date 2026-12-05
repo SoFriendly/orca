@@ -30,6 +30,7 @@ export interface ScreenMenu {
 
 interface UiStore {
   keyboardOpen: boolean;
+  cmd: boolean;
   ctrl: boolean;
   alt: boolean;
   shift: boolean;
@@ -56,7 +57,13 @@ interface UiStore {
   dismissDialog: (id: number) => void;
 }
 
-export type SheetId = "connect" | "settings";
+export type SheetId = "connect" | "settings" | "desktop";
+
+export function takeCommand() {
+  const { cmd } = useUiStore.getState();
+  if (cmd) useUiStore.setState({ cmd: false });
+  return cmd;
+}
 
 let nextDialog = 1;
 
@@ -64,6 +71,7 @@ export const useUiStore = create<UiStore>()(
   persist(
     (set) => ({
       keyboardOpen: false,
+      cmd: false,
       ctrl: false,
       alt: false,
       shift: false,

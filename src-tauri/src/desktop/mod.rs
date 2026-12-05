@@ -235,6 +235,25 @@ pub struct ContentSearchResult {
     pub truncated: bool,
 }
 
+#[cfg(target_os = "macos")]
+mod codex_links;
+#[cfg(target_os = "macos")]
+mod mac_portal;
+
+#[tauri::command]
+async fn desktop_surface(request: serde_json::Value, state: tauri::State<'_, Arc<AppState>>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let request = serde_json::from_value(request).map_err(|e| e.to_string())?;
+        mac_portal::dispatch(request, &state).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (request, state);
+        Err("Desktop window sharing requires a Mac.".into())
+    }
+}
+
 mod replay_modes;
 use replay_modes::ReplayBuffer;
 
@@ -258,6 +277,8 @@ const MAX_OUTPUT_BUFFER_SIZE: usize = 512 * 1024; // 512KB buffer so inline imag
 pub struct TerminalInfo {
     pub id: String,
     pub title: String,
+    #[serde(rename = "assistantCommand", skip_serializing_if = "Option::is_none")]
+    pub assistant_command: Option<String>,
     pub cwd: String,
     #[serde(rename = "type")]
     pub terminal_type: String,
@@ -303,6 +324,33 @@ fn get_home_dir() -> Result<String, String> {
     { std::env::var("USERPROFILE").map_err(|_| "Could not find USERPROFILE directory".to_string()) }
     #[cfg(not(target_os = "windows"))]
     { std::env::var("HOME").map_err(|_| "Could not find HOME directory".to_string()) }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn screen_recording_permission(request: bool) -> bool {
+    let access = tailtop_mac::platform::macos::ScreenCaptureAccess;
+    if request { access.request() } else { access.preflight() }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn accessibility_permission(request: bool) -> bool {
+    tailtop_mac::platform::macos::ensure_accessibility(request)
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn open_mac_permission_settings(permission: String) -> Result<(), String> {
+    let pane = match permission.as_str() {
+        "accessibility" => "Privacy_Accessibility",
+        "screen_recording" => "Privacy_ScreenCapture",
+        _ => return Err("Unknown permission".into()),
+    };
+    let status = std::process::Command::new("open")
+        .arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}"))
+        .status().map_err(|error| error.to_string())?;
+    if status.success() { Ok(()) } else { Err("Could not open privacy settings".into()) }
 }
 
 /// Request microphone permission on macOS.
@@ -807,20 +855,16 @@ fn spawn_terminal(
 
     let title = title.unwrap_or_else(|| shell.split_whitespace().next().unwrap_or("Shell").to_owned());
 
-    // Determine terminal type based on command
-    let terminal_type = if is_assistant == Some(true) {
-        "assistant".to_string()
-    } else if shell.is_empty() {
-        "shell".to_string()
+    // Keep the assistant identity when the user renames its tab.
+    let executable = shell.split_whitespace().next().unwrap_or("")
+        .rsplit(['/', '\\']).next().unwrap_or("");
+    let executable = executable.strip_suffix(".exe").unwrap_or(executable);
+    let assistant_command = ["claude", "agy", "antigravity", "codex", "opencode"]
+        .into_iter().find(|name| executable.eq_ignore_ascii_case(name));
+    let terminal_type = if is_assistant == Some(true) || assistant_command.is_some() {
+        "assistant".to_owned()
     } else {
-        let assistant_commands = ["claude", "agy", "antigravity", "codex", "opencode"];
-        let cmd = shell.split_whitespace().next().unwrap_or("");
-        let base = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
-        if assistant_commands.contains(&base) {
-            "assistant".to_string()
-        } else {
-            "shell".to_string()
-        }
+        "shell".to_owned()
     };
 
     let spawned_by_phone = from_mobile.unwrap_or(false);
@@ -830,6 +874,7 @@ fn spawn_terminal(
         info: TerminalInfo {
             id: id.clone(),
             title,
+            assistant_command: assistant_command.map(str::to_owned),
             cwd,
             terminal_type,
             project_id,
@@ -4579,6 +4624,12 @@ pub fn run() {
             debug_log,
             get_home_dir,
             request_microphone_permission,
+            #[cfg(target_os = "macos")]
+            screen_recording_permission,
+            #[cfg(target_os = "macos")]
+            accessibility_permission,
+            #[cfg(target_os = "macos")]
+            open_mac_permission_settings,
             // Terminal
             spawn_terminal,
             write_terminal,
@@ -4589,6 +4640,7 @@ pub fn run() {
             list_terminals,
             clear_terminals,
             get_terminal_buffer,
+            desktop_surface,
             replay_terminal,
             rename_terminal,
             // Git
@@ -4766,20 +4818,20 @@ pub fn run() {
                 let check_for_updates_item = MenuItemBuilder::with_id("check_for_updates", "Check for Updates...").build(app)?;
                 let app_menu = Submenu::with_items(
                     app,
-                    "Orca",
+                    "Tailtop",
                     true,
                     &[
-                        &PredefinedMenuItem::about(app, Some("About Orca"), None)?,
+                        &PredefinedMenuItem::about(app, Some("About Tailtop"), None)?,
                         &PredefinedMenuItem::separator(app)?,
                         &check_for_updates_item,
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::services(app, None)?,
                         &PredefinedMenuItem::separator(app)?,
-                        &PredefinedMenuItem::hide(app, Some("Hide Orca"))?,
+                        &PredefinedMenuItem::hide(app, Some("Hide Tailtop"))?,
                         &PredefinedMenuItem::hide_others(app, None)?,
                         &PredefinedMenuItem::show_all(app, None)?,
                         &PredefinedMenuItem::separator(app)?,
-                        &PredefinedMenuItem::quit(app, Some("Quit Orca"))?,
+                        &PredefinedMenuItem::quit(app, Some("Quit Tailtop"))?,
                     ],
                 )?;
 

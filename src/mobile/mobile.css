@@ -180,6 +180,7 @@
 }
 
 html.orca-mobile {
+  --m-shortcut-dock-z: 55;
   --m-bottom-inset: env(safe-area-inset-bottom);
   --m-bottom-pad: calc(var(--m-bottom-inset) + 1rem);
 }
@@ -417,10 +418,14 @@ html.orca-mobile.scanning body > *:not(.scanner-overlay) {
     padding: 0 0.375rem;
     font-size: 0.75rem;
   }
-  .m-capsule-right .m-capsule-key {
-    min-width: 2.25rem;
-    padding: 0 0.3125rem;
-  }
+}
+.m-capsule-right > button {
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
 }
 .m-capsule-key:active {
   color: hsl(var(--primary));
@@ -434,6 +439,7 @@ html.orca-mobile.scanning body > *:not(.scanner-overlay) {
 /* The arrow stick, opened: a dark glass dial under the thumb. The quarter being
    leaned on is filled in (see ArrowStick); the rest shows faint arrows. */
 .m-dial {
+  z-index: calc(var(--m-shortcut-dock-z) + 1);
   border-radius: 9999px;
   color: hsl(0 0% 100%);
   background-color: hsl(240 3% 26% / 0.9);
@@ -494,4 +500,43 @@ html.orca-mobile.scanning body > *:not(.scanner-overlay) {
 .orca-mobile [data-slot="context-menu-content"] {
   max-height: var(--radix-context-menu-content-available-height);
   overflow-y: auto;
+}
+
+.m-shortcut-dock {
+  position: relative;
+  flex: none;
+  z-index: var(--m-shortcut-dock-z);
+  background: hsl(var(--background));
+  padding-bottom: var(--m-bottom-inset);
+}
+.m-shortcut-dock:has(.m-terminal-shortcuts) .m-generic-shortcuts,
+body:not(:has(.m-overlay-above-dock)) .m-shortcut-dock:has(.m-mac-shortcuts) .m-generic-shortcuts,
+body:has(.m-overlay-above-dock) .m-mac-shortcuts { display: none; }
+.m-mac-keys {
+  flex: 0 1 auto;
+  max-width: max(3.25rem, calc(100% - 21rem));
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.m-mac-keys > button { scroll-snap-align: center; }
+.m-overlay-above-dock { bottom: var(--m-dock-edge, 0px); }
+.m-app:has(.m-shortcut-dock) .m-bottom-flush-keys { padding-bottom: 0; }
+
+/* A folded Duo reserves one edge for system controls. Keep the sheet material
+   and its shadow within the same column as the shortcuts beneath it. */
+@media (max-width: 39.99rem) {
+  .native-adaptive .m-overlay-above-dock {
+    left: max(env(safe-area-inset-left), var(--native-inset-left, 0px));
+    right: max(env(safe-area-inset-right), var(--native-inset-right, 0px));
+    overflow: clip;
+  }
+  .native-adaptive .m-sheet-panel {
+    padding-inline: 0;
+  }
+  .native-adaptive.native-rail .m-overlay-above-dock .m-material {
+    background-color: hsl(var(--background));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
+	<key>UIFileSharingEnabled</key><true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>
@@ -41,11 +43,11 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Orca needs microphone access for audio capture in the terminal</string>
+	<string>Tailtop needs microphone access for audio capture in the terminal</string>
 	<key>CFBundleDisplayName</key>
-	<string>Orca</string>
+	<string>Tailtop</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Orca uses the camera to scan the pairing code shown by Orca on your computer.</string>
+	<string>Tailtop uses the camera to scan the pairing code shown by Tailtop on your computer.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
@@ -63,7 +65,7 @@
 				<string>orca</string>
 			</array>
 			<key>CFBundleTypeName</key>
-			<string>Orca Workspace</string>
+			<string>Tailtop Workspace</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>

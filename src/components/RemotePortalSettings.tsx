@@ -168,7 +168,7 @@ export function RemotePortalSettings() {
               Remote Portal
             </h2>
             <p className="text-sm text-muted-foreground">
-              Control Orca from your mobile device
+              Control Tailtop from your mobile device
             </p>
           </div>
           <Switch checked={isEnabled} onCheckedChange={handleTogglePortal} />
@@ -249,7 +249,7 @@ export function RemotePortalSettings() {
                 </div>
                 <div className="flex-1 space-y-3 min-w-0">
                   <p className="text-sm text-muted-foreground">
-                    Open Orca on your phone and scan this code. Your phone must
+                    Open Tailtop on your phone and scan this code. Your phone must
                     be signed in to the same Tailscale network.
                   </p>
 
@@ -303,7 +303,7 @@ export function RemotePortalSettings() {
                   No devices linked yet
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Scan the QR code above with Orca on your phone
+                  Scan the QR code above with Tailtop on your phone
                 </p>
               </div>
             ) : (

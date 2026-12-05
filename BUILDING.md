@@ -1,6 +1,6 @@
-# Building Orca
+# Building Tailtop
 
-This document covers how to build Orca locally and how the CI/CD release process works.
+This document covers how to build Tailtop locally and how the CI/CD release process works.
 
 ## Prerequisites
 
@@ -114,7 +114,7 @@ pnpm tauri ios dev "iPhone Duo"
 
 # Build a simulator app without running it
 pnpm tauri ios build --debug --target aarch64-sim
-xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Orca.app
+xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/Tailtop.app
 xcrun simctl launch booted com.sofriendly.orca
 
 # Build for a device or TestFlight (needs signing for team 2H66PPM438)
@@ -214,7 +214,7 @@ The workflow will:
 
 ## Auto-Updates
 
-Orca uses Tauri's built-in updater. The update flow:
+Tailtop uses Tauri's built-in updater. The update flow:
 
 1. App checks `https://releases.chell.app/latest.json` on startup
 2. If a newer version exists, user is prompted to update

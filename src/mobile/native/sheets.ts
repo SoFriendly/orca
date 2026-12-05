@@ -10,7 +10,7 @@ import {
   presentSheet,
   type SheetRow,
 } from "./systemComponents";
-import { nativeChrome } from "./chrome";
+import { useNativeChrome } from "./chrome";
 
 export type { SheetRow };
 
@@ -39,7 +39,7 @@ function listen() {
 }
 
 /** Whether sheets can be native here. The same condition as the native tab bar. */
-export const nativeSheets = () => nativeChrome;
+export const useNativeSheets = useNativeChrome;
 
 /**
  * Show a native sheet while `isOpen`, keeping its rows current: presenting a
@@ -50,7 +50,8 @@ export function useNativeSheet(id: string, isOpen: boolean, rows: SheetRow[], ha
   const latest = useRef(handlers);
   latest.current = handlers;
   const rowsKey = JSON.stringify(rows);
-  const active = isOpen && nativeChrome;
+  const native = useNativeChrome();
+  const active = isOpen && native;
 
   useEffect(() => {
     if (!active) return;

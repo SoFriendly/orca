@@ -1,3 +1,4 @@
+import { resolveTerminalLink } from "@/lib/terminalLabel";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Terminal as XTerm, ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -661,6 +662,24 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
           closeContextMenu();
           terminalRef.current?.focus();
         }}
+        onMouseDownCapture={e=>{
+          if (e.button!==0 || !e.metaKey || !terminalId || !/codex/i.test([title,command].join(" "))) return;
+          const term=terminalRef.current;
+          const screen=term?.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+          if (!term || !screen || !screen.width || !screen.height) return;
+          const x=Math.floor((e.clientX-screen.left)*term.cols/screen.width);
+          const y=Math.floor((e.clientY-screen.top)*term.rows/screen.height);
+          if(x<0||x>=term.cols||y<0||y>=term.rows)return;
+          const result = resolveTerminalLink(term, x, term.buffer.active.viewportY + y, label =>
+            invoke<string[]>("desktop_surface", {request: {action: "resolve", terminal: terminalId, title: "", label}})
+          );
+          if (!result) return;
+          e.preventDefault();e.stopPropagation();
+          void result.then(paths=>{
+            if(paths.length===1)return invoke("open_in_finder",{path:paths[0]});
+            toast.error(paths.length?"This label refers to several files in the conversation.":"No local file is linked to this label.");
+          }).catch(err=>toast.error(String(err)));
+        }}
         onMouseUp={() => {
           const p = (window as any).__draggedFilePath;
           if (p && terminalId) { invoke("write_terminal", { id: terminalId, data: p + " " }); (window as any).__draggedFilePath = undefined; terminalRef.current?.focus(); }
@@ -670,7 +689,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
           <button type="button" className="absolute right-3 top-10 z-10 rounded border bg-background px-3 py-2 text-sm shadow"
             onClick={(e) => {
               e.stopPropagation();
-              handleOpenFile({ path: pdfPath, fullPath: pdfPath });
+              invoke("open_in_finder", { path: pdfPath }).catch(err=>toast.error(String(err)));
             }}>Open PDF</button>
         )}
         <div ref={containerRef} className="h-full w-full" style={{ transform: "translateZ(0)" }} />

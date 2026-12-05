@@ -10,6 +10,7 @@ import {
   Monitor,
   MonitorOff,
   MoreHorizontal,
+  LayoutGrid,
   Plus,
   Settings,
   X,
@@ -22,7 +23,7 @@ import { useGitStore } from "../stores/gitStore";
 import { confirm, resolveProjectTab, showAlert, useUiStore } from "../stores/uiStore";
 import { haptics } from "../lib/platform";
 import { primaryHex } from "../native/chrome";
-import { nativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
+import { useNativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
 import { EmptyState, MButton, Sheet, TextInput, TopBar, type BarAction } from "./ui";
 
 const errorText = (err: unknown, fallback: string) =>
@@ -50,6 +51,7 @@ export function sessionSummary(
 /** The buttons every screen carries: desktop connection / host switcher (leading) and settings (trailing). */
 export function useBarActions(): { leading: BarAction[]; trailing: BarAction[] } {
   const status = useConnectionStore((s) => s.status);
+  const macDesktop = useConnectionStore(s => s.macDesktop);
   const reconnecting = useConnectionStore((s) => s.reconnecting);
   const desktopName = useConnectionStore((s) => s.desktopDeviceName);
   const activePortalId = useConnectionStore((s) => s.activePortalId);
@@ -147,6 +149,10 @@ export function useBarActions(): { leading: BarAction[]; trailing: BarAction[] }
             },
           ]
         : []),
+      ...(macDesktop && status === "connected" ? [{
+        id: "mac-desktop", label: "Mac workspace", sfSymbol: "square.grid.2x2", icon: LayoutGrid,
+        onPress: () => openSheet("desktop"),
+      }] : []),
       {
         id: "settings",
         label: "Settings",
@@ -171,7 +177,7 @@ export function ProjectBar() {
   const setShowProjectSwitcher = useUiStore((s) => s.setShowProjectSwitcher);
 
   return (
-    <TopBar {...actions} title={project?.name ?? "Orca"}>
+    <TopBar {...actions} title={project?.name ?? "Tailtop"}>
       {project && (
         <div className="flex min-w-0 max-w-full items-center gap-1.5 py-1">
           <button
@@ -299,13 +305,13 @@ export function ProjectSwitcher() {
         sfSymbol: "clock",
       };
     }),
-    { id: "all", label: "All Projects…", sfSymbol: "square.grid.2x2" },
+    { id: "all", label: "All Projects…", sfSymbol: "folder" },
     ...(activeProject
       ? [{ id: `close:${activeProject.id}`, label: `Close ${activeProject.name}`, sfSymbol: "xmark.circle", destructive: true }]
       : []),
   ];
 
-  const useNative = nativeSheets();
+  const useNative = useNativeSheets();
   useNativeSheet(
     "project-switcher",
     isOpen && useNative,
@@ -462,7 +468,7 @@ export function BranchPicker() {
   };
 
   const local = branches.filter((b) => !b.isRemote);
-  const native = nativeSheets() && !naming;
+  const native = useNativeSheets() && !naming;
 
   useNativeSheet(
     "branches",

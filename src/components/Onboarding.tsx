@@ -45,7 +45,7 @@ const steps: Step[] = [
     title: "Think in changes, not commands",
     subtitle: "Built for vibecoding",
     description:
-      "Stop switching between your terminal, editor, and git client. Orca shows you what matters — the changes your AI is making — so you can stay in flow and ship faster.",
+      "Stop switching between your terminal, editor, and git client. Tailtop shows you what matters — the changes your AI is making — so you can stay in flow and ship faster.",
     icon: <Sparkles className="h-12 w-12" />,
   },
   {

@@ -67,7 +67,7 @@ export default function HomePage() {
     .filter(p => !projectSearch || p.name.toLowerCase().includes(projectSearch.toLowerCase()) || p.path.toLowerCase().includes(projectSearch.toLowerCase()));
 
   useEffect(() => {
-    getCurrentWindow().setTitle("Orca").catch(() => {});
+    getCurrentWindow().setTitle("Tailtop").catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -116,7 +116,7 @@ export default function HomePage() {
     try {
       const webview = new WebviewWindow(`orca-${Date.now()}`, {
         url: "/",
-        title: "Orca",
+        title: "Tailtop",
         width: 1200,
         height: 800,
         minWidth: 600,
@@ -452,7 +452,7 @@ export default function HomePage() {
               <div className="mb-4 flex justify-center">
                 <OrcaLogo size={128} />
               </div>
-              <h1 className="text-xl font-semibold">Welcome to Orca</h1>
+              <h1 className="text-xl font-semibold">Welcome to Tailtop</h1>
               <p className="mt-2 text-sm text-muted-foreground">
                 Think in changes, not chats.
               </p>

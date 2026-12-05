@@ -189,7 +189,7 @@ async function handleCommand(message: Record<string, unknown>) {
         id: crypto.randomUUID(),
         requestId: id,
         success: false,
-        error: "No AI API key is set. Add one in Orca's settings on your computer.",
+        error: "No AI API key is set. Add one in Tailtop's settings on your computer.",
       });
       return;
     }
@@ -269,7 +269,7 @@ async function handleCommand(message: Record<string, unknown>) {
     if (usesDesktopAI && typeof finalParams.apiKey === "string") {
       message = message.split(finalParams.apiKey).join("[redacted]");
       if (/invalid[_ -](?:x-)?api[_ -]key|incorrect api key|authentication_error/i.test(message)) {
-        message = "The AI provider rejected the desktop API key. Check the provider and key in Orca’s desktop settings.";
+        message = "The AI provider rejected the desktop API key. Check the provider and key in Tailtop’s desktop settings.";
       }
     }
     console.log("[Portal] Command failed:", command, message);

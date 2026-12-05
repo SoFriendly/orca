@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Orca needs microphone access for audio capture in the terminal</string>
+    <string>Tailtop needs microphone access for audio capture in the terminal</string>
 </dict>
 </plist>

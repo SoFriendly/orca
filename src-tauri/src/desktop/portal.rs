@@ -647,6 +647,7 @@ fn status_update(inner: &Inner, state: &AppState) -> Value {
         "id": new_id(),
         "timestamp": chrono::Utc::now().timestamp_millis(),
         "connectionStatus": "connected",
+        "macDesktop": cfg!(target_os = "macos"),
         "projects": projects,
         "activeProjectId": null,
         "terminals": terminals,

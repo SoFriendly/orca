@@ -38,7 +38,7 @@ export default function OrcaLogo({ className, size = 32 }: OrcaLogoProps) {
       width={size}
       height={size}
       className={className}
-      alt="Orca"
+      alt="Tailtop"
       draggable={false}
       style={filter ? { filter } : undefined}
     />

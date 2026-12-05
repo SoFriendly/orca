@@ -4,7 +4,7 @@ import { persist } from "zustand/middleware";
 import { remote, base64ToBytes, type RemoteMessage } from "../lib/remote";
 import { deviceName } from "../lib/platform";
 
-/** A desktop Orca this phone has paired with. */
+/** A desktop Tailtop this phone has paired with. */
 export interface LinkedPortal {
   id: string;
   name: string;
@@ -51,6 +51,7 @@ interface ConnectionStore {
   /** The active desktop turned this phone away: it was unlinked there, or the passphrase changed. */
   needsPairing: boolean;
   desktopDeviceName: string | null;
+  macDesktop: boolean;
   /** This phone's id on the desktop's linked-devices list; kept across re-pairing. */
   deviceId: string;
   linkedPortals: LinkedPortal[];
@@ -132,13 +133,13 @@ export function parseQR(qrData: string): PairingTarget {
   try {
     data = JSON.parse(qrData);
   } catch {
-    throw new Error("That is not an Orca pairing code");
+    throw new Error("That is not an Tailtop pairing code");
   }
   if (data.type !== "orca-portal" || typeof data.passphrase !== "string") {
-    throw new Error("That is not an Orca pairing code");
+    throw new Error("That is not an Tailtop pairing code");
   }
   if (typeof data.host !== "string" || !data.host) {
-    throw new Error("This code is from an older Orca. Update Orca on the desktop and try again.");
+    throw new Error("This code is from an older Tailtop. Update Tailtop on the desktop and try again.");
   }
   return {
     host: data.host,
@@ -156,6 +157,7 @@ export const useConnectionStore = create<ConnectionStore>()(
       error: null,
       needsPairing: false,
       desktopDeviceName: null,
+      macDesktop: false,
       deviceId: crypto.randomUUID(),
       linkedPortals: [],
       activePortalId: null,
@@ -175,7 +177,7 @@ export const useConnectionStore = create<ConnectionStore>()(
 
         autoReconnect = true;
         cancelReconnect();
-        set({ status: "connecting", reconnecting: true, error: null, needsPairing: false, hasReceivedInitialStatus: false, remoteTerminals: [] });
+        set({ status: "connecting", reconnecting: true, error: null, needsPairing: false, hasReceivedInitialStatus: false, macDesktop: false, remoteTerminals: [] });
 
         try {
           await remote.connect(portal.host, portal.port);
@@ -244,7 +246,7 @@ export const useConnectionStore = create<ConnectionStore>()(
         autoReconnect = false;
         cancelReconnect();
         remote.disconnect();
-        set({ status: "pairing", error: null, needsPairing: false, hasReceivedInitialStatus: false, remoteTerminals: [] });
+        set({ status: "pairing", error: null, needsPairing: false, hasReceivedInitialStatus: false, macDesktop: false, remoteTerminals: [] });
         try {
           await remote.connect(target.host, target.port);
           const reply = remote.waitFor("pair_response");
@@ -528,6 +530,7 @@ function handleMessage(message: RemoteMessage) {
         }
         return {
           availableProjects: projects,
+          macDesktop: message.macDesktop === true,
           remoteTerminals: terminals,
           hasReceivedInitialStatus: true,
           error: null,

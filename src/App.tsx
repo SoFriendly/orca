@@ -24,7 +24,7 @@ function App() {
     const unlisten = listen("new-window", () => {
       const webview = new WebviewWindow(`orca-${Date.now()}`, {
         url: "/",
-        title: "Orca",
+        title: "Tailtop",
         width: 1200,
         height: 800,
         minWidth: 600,

@@ -94,7 +94,7 @@ Write-Host "Cleaning previous build artifacts..."
 Remove-Item -Path "src-tauri\target\release\bundle\msi\*" -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "src-tauri\target\release\bundle\nsis\*" -Force -ErrorAction SilentlyContinue
 
-Write-Host "Building Orca for Windows..."
+Write-Host "Building Tailtop for Windows..."
 
 # Build the app
 npm run tauri -- build

@@ -1,9 +1,9 @@
 // Building blocks shared by every phone screen.
-import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { nativeChrome, useCoversScreen, useNativeButton, type NativeMenuItem } from "../native/chrome";
+import { useNativeChrome, useCoversScreen, useNativeButton, type NativeMenuItem } from "../native/chrome";
 import { useUiStore } from "../stores/uiStore";
 
 type IconType = ComponentType<{ className?: string }>;
@@ -79,6 +79,8 @@ export interface BarAction {
   label: string;
   /** SF Symbol for the native button. */
   sfSymbol: string;
+  /** Optional native button artwork. */
+  image?: string;
   /** Icon for the HTML fallback. */
   icon: IconType;
   /** Hex colour, to signal state (connected / not). */
@@ -92,7 +94,7 @@ export interface BarAction {
 function NativeAction({ action, anchor }: { action: BarAction; anchor: "leading" | "trailing" }) {
   useNativeButton(
     action.id,
-    { sfSymbol: action.sfSymbol, anchor, label: action.label, tint: action.tint, menu: action.menu },
+    { sfSymbol: action.sfSymbol, image: action.image, anchor, label: action.label, tint: action.tint, menu: action.menu },
     action.onPress,
     action.onSelect
   );
@@ -111,7 +113,7 @@ export function NativeBarButtons({ leading, trailing }: { leading: BarAction[]; 
     root.setProperty("--native-bar-leading", String(leading.length));
     root.setProperty("--native-bar-trailing", String(trailing.length));
   }, [leading.length, trailing.length]);
-  if (!nativeChrome) return null;
+  if (!useNativeChrome()) return null;
   return (
     <>
       {leading.map((a) => <NativeAction key={a.id} action={a} anchor="leading" />)}
@@ -136,6 +138,9 @@ export function TopBar({
   title?: string;
   children?: ReactNode;
 }) {
+  const nativeChrome=useNativeChrome();
+  const [openMenu,setOpenMenu]=useState<BarAction|null>(null);
+  const trigger=(a:BarAction)=>a.menu?.length ? setOpenMenu(a) : a.onPress();
   if (nativeChrome) {
     return children ? (
       <div className="m-native-bar flex min-h-11 shrink-0 items-center px-4">{children}</div>
@@ -143,9 +148,11 @@ export function TopBar({
   }
   return (
     <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-1">
+      {openMenu && <Sheet open title={openMenu.label} onClose={()=>setOpenMenu(null)}>{openMenu.menu?.map(item=>
+        <button key={item.id} className="block w-full rounded-lg px-3 py-3 text-left" onClick={()=>{setOpenMenu(null);openMenu.onSelect?.(item.id);}}>{item.title}</button>)}</Sheet>}
       <div className="flex w-24 items-center">
         {leading.map((a) => (
-          <IconButton key={a.id} icon={a.icon} label={a.label} onClick={a.onPress} style={a.tint ? { color: a.tint } : undefined} />
+          <IconButton key={a.id} icon={a.icon} label={a.label} onClick={()=>trigger(a)} style={a.tint ? { color: a.tint } : undefined} />
         ))}
       </div>
       <div className="flex min-w-0 flex-1 items-center justify-center">
@@ -153,7 +160,7 @@ export function TopBar({
       </div>
       <div className="flex w-24 items-center justify-end">
         {trailing.map((a) => (
-          <IconButton key={a.id} icon={a.icon} label={a.label} onClick={a.onPress} style={a.tint ? { color: a.tint } : undefined} />
+          <IconButton key={a.id} icon={a.icon} label={a.label} onClick={()=>trigger(a)} style={a.tint ? { color: a.tint } : undefined} />
         ))}
       </div>
     </div>
@@ -225,7 +232,7 @@ export function Sheet({
     : {};
 
   return createPortal(
-    <div className="absolute inset-0 z-50 flex flex-col justify-end sm:items-center sm:justify-center">
+    <div className="m-overlay-above-dock absolute inset-0 z-50 flex flex-col justify-end sm:items-center sm:justify-center">
       <div className="m-sheet-backdrop absolute inset-0 bg-black/40" onClick={dismissable ? onClose : undefined} />
       <div
         ref={panel}
@@ -292,7 +299,7 @@ export function DialogHost() {
   if (!dialog) return null;
   const stacked = dialog.buttons.length > 2;
   return createPortal(
-    <div className="absolute inset-0 z-[60] flex items-center justify-center p-8">
+    <div className="m-overlay-above-dock absolute inset-0 z-[60] flex items-center justify-center p-8">
       <div className="m-sheet-backdrop absolute inset-0 bg-black/40" />
       <div role="alertdialog" aria-modal="true" aria-label={dialog.title} className="m-dialog-panel m-material relative w-full max-w-xs overflow-hidden rounded-[1.75rem] text-card-foreground shadow-2xl">
         <div className="px-5 pb-4 pt-5 text-center">

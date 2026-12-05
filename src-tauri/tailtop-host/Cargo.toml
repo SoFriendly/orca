@@ -1,0 +1,24 @@
+[package]
+name = "tailtop-mac"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+tracing = "0.1"
+tokio = { version = "1", features = ["rt", "time"] }
+directories = "6"
+core-foundation = "0.10"
+core-graphics = { version = "0.25", features = ["highsierra"] }
+icns = "0.3"
+plist = "1"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSRunningApplication", "NSWorkspace", "libc"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std","NSString","NSFileManager","NSURL","NSError","NSBundle"] }
+screencapturekit = { version = "9.0.1", features = ["async", "macos_15_0"] }
+image = { version = "0.25", default-features = false, features = ["jpeg","png"] }
+[dev-dependencies]
+tempfile = "3"

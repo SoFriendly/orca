@@ -1,6 +1,8 @@
 //! The phone app: the same frontend, showing the remote UI, with a socket to a
 //! desktop Orca instead of a local git and terminal backend.
 
+#[path = "mobile_download.rs"]
+mod download;
 use crate::remote::{self, RemoteState};
 use serde::Serialize;
 
@@ -102,6 +104,32 @@ fn supports_native_chrome() -> bool {
     }
     #[cfg(not(target_os = "ios"))]
     false
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(i32)]
+enum PointerAction { Hide, Move, Click, Secondary }
+
+#[tauri::command]
+async fn native_pointer(window: tauri::WebviewWindow, x: f64, y: f64, handle_x: f64, handle_y: f64, revision: u64, action: PointerAction) -> Result<bool, String> {
+    #[cfg(target_os = "ios")]
+    {
+        unsafe extern "C" {
+            fn tailtop_pointer(web: *mut std::ffi::c_void, x: f64, y: f64, handle_x: f64, handle_y: f64, revision: u64, action: i32) -> bool;
+        }
+        let (send, receive) = tokio::sync::oneshot::channel();
+        window.with_webview(move |webview| {
+            let handled = unsafe { tailtop_pointer(webview.inner().cast(), x, y, handle_x, handle_y, revision, action as i32) };
+            let _ = send.send(handled);
+        }).map_err(|e| e.to_string())?;
+        receive.await.map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (window, x, y, handle_x, handle_y, revision, action);
+        Ok(false)
+    }
 }
 
 /// Tell UIKit which appearance the app is in: "system" to follow the phone, or
@@ -319,17 +347,20 @@ pub fn run() {
             Ok(())
         })
         .manage(RemoteState::default())
+        .manage(download::Downloads::default())
         .invoke_handler(tauri::generate_handler![
+            download::save_mobile_download,
             remote::remote_connect,
             remote::remote_send,
             remote::remote_disconnect,
             remote::remote_is_connected,
             supports_native_chrome,
+            native_pointer,
             set_appearance,
             read_clipboard_text,
             write_clipboard_text,
             read_clipboard_image,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Orca");
+        .expect("error while running Tailtop");
 }

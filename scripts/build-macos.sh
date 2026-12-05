@@ -26,7 +26,7 @@ if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
   echo "Warning: TAURI_SIGNING_PRIVATE_KEY not set - updates won't be signed"
 fi
 
-echo "Building Orca..."
+echo "Building Tailtop..."
 echo "Apple ID: $APPLE_ID"
 echo "Team ID: $APPLE_TEAM_ID"
 
@@ -73,7 +73,7 @@ fi
 if [ -n "$APP_PATH" ]; then
   echo ""
   echo "Creating zip for notarization..."
-  ZIP_PATH="src-tauri/target/release/bundle/Orca.zip"
+  ZIP_PATH="src-tauri/target/release/bundle/Tailtop.zip"
   ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
   
   echo "Submitting for notarization..."

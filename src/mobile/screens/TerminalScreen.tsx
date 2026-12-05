@@ -457,7 +457,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                 ref={terminalRef}
                 terminalId={currentId}
                 className="min-h-0 flex-1"
-                keyBar
+                keyBar={active}
               >
                 <input
                   ref={fileInputRef}

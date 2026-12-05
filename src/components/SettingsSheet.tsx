@@ -1,3 +1,4 @@
+import { AssistantIcon } from "@/components/icons/AssistantIcon";
 import { GithubIcon } from "@/components/icons/GithubIcon";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -94,6 +95,52 @@ const AI_MODELS: Record<AiProviderType, { value: string; label: string }[]> = {
   ],
 };
 
+
+function MacPermission({ name, label, description }: {
+  name: "accessibility" | "screen_recording";
+  label: string;
+  description: string;
+}) {
+  const [granted, setGranted] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const refresh = () => invoke<boolean>(name + "_permission", { request: false }).then(
+      (value) => { if (live) setGranted(value); },
+      () => { if (live) setGranted(null); },
+    );
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => { live = false; window.removeEventListener("focus", refresh); };
+  }, [name]);
+
+  async function change(enable: boolean) {
+    setBusy(true);
+    try {
+      if (enable) {
+        const value = await invoke<boolean>(name + "_permission", { request: true });
+        setGranted(value);
+        if (value) return;
+      }
+      await invoke("open_mac_permission_settings", { permission: name });
+    } catch (error) {
+      toast.error(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <label htmlFor={name} className="text-sm font-medium">{label}</label>
+        <p id={name + "-help"} className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      <Switch id={name} aria-describedby={name + "-help"} disabled={granted === null || busy}
+        checked={granted === true} onCheckedChange={change} />
+    </div>
+  );
+}
 
 export default function SettingsSheet({ open, onOpenChange }: SettingsSheetProps) {
   const {
@@ -520,7 +567,7 @@ export default function SettingsSheet({ open, onOpenChange }: SettingsSheetProps
                     <section>
                       <h3 className="text-lg font-semibold">Permissions</h3>
                       <p className="text-sm text-muted-foreground mb-6">
-                        Grant system permissions needed by terminal applications.
+                        Manage access to your Mac’s microphone and screen.
                       </p>
 
                       <div className="space-y-6">
@@ -567,6 +614,8 @@ export default function SettingsSheet({ open, onOpenChange }: SettingsSheetProps
                             </Button>
                           )}
                         </div>
+                        <MacPermission name="screen_recording" label="Screen Recording" description="Share Mac windows with your paired phone." />
+                        <MacPermission name="accessibility" label="Accessibility" description="Let your paired phone click and type in Mac windows." />
                       </div>
                     </section>
                   )}
@@ -604,7 +653,7 @@ export default function SettingsSheet({ open, onOpenChange }: SettingsSheetProps
                                   "flex h-10 w-10 items-center justify-center rounded-lg",
                                   isInstalled ? "bg-green-500/10 text-green-500" : "bg-muted text-muted-foreground"
                                 )}>
-                                  <Bot className="h-5 w-5" />
+                                  <AssistantIcon identity={assistant.command} className="size-5" />
                                 </div>
                                 <div>
                                   <div className="flex items-center gap-2">
@@ -1106,7 +1155,7 @@ export default function SettingsSheet({ open, onOpenChange }: SettingsSheetProps
               {activeTab === "about" && (
                 <div className="space-y-8">
                   <section>
-                    <h3 className="text-lg font-semibold">About Orca</h3>
+                    <h3 className="text-lg font-semibold">About Tailtop</h3>
                     <p className="text-sm text-muted-foreground mb-6">
                       Think in changes, not commands.
                     </p>
@@ -1157,7 +1206,7 @@ export default function SettingsSheet({ open, onOpenChange }: SettingsSheetProps
 
                     <div className="mt-8 rounded-lg border border-border bg-muted/30 p-4">
                       <p className="text-xs text-muted-foreground">
-                        Orca brings git, a terminal, and AI coding into one place. Visually track
+                        Tailtop brings git, a terminal, and AI coding into one place. Visually track
                         what your agent changes in real-time and commit often with confidence.
                       </p>
                     </div>

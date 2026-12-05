@@ -43,7 +43,7 @@ function Scanner({ onResult, onClose }: { onResult: (data: string) => void; onCl
     <div className="scanner-overlay fixed inset-0 z-[70] flex flex-col items-center justify-center">
       <div className="size-64 rounded-2xl border-2 border-white shadow-[0_0_0_100vmax_rgba(0,0,0,0.5)]" />
       <p className="relative mt-8 px-8 text-center text-white">
-        Point your camera at the QR code in Orca's Remote Portal settings on your computer
+        Point your camera at the QR code in Tailtop's Remote Portal settings on your computer
       </p>
       <button
         onClick={onClose}
@@ -121,7 +121,7 @@ export function AddDesktop({ onPaired }: { onPaired?: () => void }) {
             if (address.trim() && passphrase.trim() && !pairing) pairManually();
           }}
         >
-          <Field label="Desktop address" hint="The Tailscale address shown in Orca's Remote Portal settings">
+          <Field label="Desktop address" hint="The Tailscale address shown in Tailtop's Remote Portal settings">
             <TextInput placeholder="100.101.102.103" value={address} onChange={(e) => setAddress(e.target.value)} inputMode="url" />
           </Field>
           <Field label="Passphrase">
@@ -179,7 +179,7 @@ export function LinkedDesktops({ onSwitched }: { onSwitched?: () => void }) {
       <div className="flex flex-col items-center py-8 text-center">
         <Monitor className="size-8 text-muted-foreground/50" />
         <p className="mt-4 text-muted-foreground">No desktops linked yet</p>
-        <p className="mt-1 text-sm text-muted-foreground">Scan a QR code from Orca on your computer to get started</p>
+        <p className="mt-1 text-sm text-muted-foreground">Scan a QR code from Tailtop on your computer to get started</p>
       </div>
     );
   }
@@ -284,7 +284,7 @@ export default function ConnectSheet({ open, onClose }: { open: boolean; onClose
           </Card>
         )}
 
-        <Card title="Add Desktop" icon={<QrCode className="size-[18px] text-ai" />} description="Scan the QR code shown in Orca's settings on your computer">
+        <Card title="Add Desktop" icon={<QrCode className="size-[18px] text-ai" />} description="Scan the QR code shown in Tailtop's settings on your computer">
           <AddDesktop onPaired={onClose} />
         </Card>
 
@@ -298,7 +298,7 @@ export default function ConnectSheet({ open, onClose }: { open: boolean; onClose
           <ol className="space-y-3">
             {[
               "Sign in to Tailscale on this phone and on your computer",
-              "Open Orca on your computer",
+              "Open Tailtop on your computer",
               "Go to Settings → Remote Portal and turn it on",
               'Tap "Scan QR Code" above and scan the code it shows',
             ].map((step, i) => (

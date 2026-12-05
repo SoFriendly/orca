@@ -6,7 +6,7 @@ const isIPad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoi
 export const isIOS = /iPhone|iPod/.test(ua) || isIPad;
 export const isAndroid = /Android/.test(ua);
 
-/** True in the phone build, where Orca is a remote for a desktop. */
+/** True in the phone build, where Tailtop is a remote for a desktop. */
 export const isMobileApp = isIOS || isAndroid;
 
 export function deviceName(): string {

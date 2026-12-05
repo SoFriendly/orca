@@ -1,3 +1,9 @@
+import { Sheet } from "./ui";
+import { resolveTerminalLink } from "@/lib/terminalLabel";
+import { CommandKey, ShortcutDock, ShortcutNavigation } from "./ShortcutNavigation";
+import { useContext } from "react";
+import { ConversationHistory } from "./ConversationHistory";
+import { previewOnMac, surface } from "../lib/desktopSurface";
 import { watchTerminalPdf } from "@/lib/terminalPdf";
 import { bindIOSKeyboard, isNativeTextKey } from "../lib/iosTerminalKeyboard";
 import { keyboardCorrection } from "../lib/keyboardCorrection";
@@ -18,8 +24,8 @@ import { cn } from "@/lib/utils";
 import { hslToHex } from "@/lib/colorUtils";
 import { KittyUnicodeAddon } from "@/lib/kittyUnicodeAddon";
 import { findFileLinksInLine, parseFileUri, resolveFilePath } from "@/lib/fileLinks";
-import { haptics, isIOS, keyTap } from "../lib/platform";
-import { useUiStore } from "../stores/uiStore";
+import { haptics, isIOS, keyTap, readClipboard, writeClipboard } from "../lib/platform";
+import { showAlert, takeCommand, useUiStore } from "../stores/uiStore";
 import { useTerminalStore, type AttachInfo } from "../stores/terminalStore";
 import { useThemeStore, type ResolvedTheme } from "../stores/themeStore";
 import {
@@ -143,19 +149,6 @@ const ALT_ARROWS: Record<string, { alt: string; altShift: string }> = {
   "\x1b[D": { alt: "\x1b[1;3D", altShift: "\x1b[1;4D" },
 };
 
-type Direction = "up" | "down" | "left" | "right";
-const ARROW: Record<Direction, string> = {
-  up: "\x1b[A",
-  down: "\x1b[B",
-  left: "\x1b[D",
-  right: "\x1b[C",
-};
-/** How far the thumb must travel from where it landed before it counts as a flick. */
-const FLICK = 14;
-/** Holding a direction repeats it, like a held key. */
-const REPEAT_DELAY = 380;
-const REPEAT_EVERY = 70;
-
 function BackspaceKey({ erase }: { erase: () => void }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const press = useRef<{ x: number; y: number; pointerId: number; repeated: boolean; moved: boolean } | null>(null);
@@ -189,9 +182,9 @@ function BackspaceKey({ erase }: { erase: () => void }) {
           state.repeated = true;
           haptics.selection();
           erase();
-          timer.current = setTimeout(repeat, REPEAT_EVERY);
+          timer.current = setTimeout(repeat, 70);
         };
-        timer.current = setTimeout(repeat, REPEAT_DELAY);
+        timer.current = setTimeout(repeat, 380);
       }}
       onPointerMove={(e) => {
         const state = press.current;
@@ -268,128 +261,6 @@ function ScrollableKeyStrip({ children }: { children: React.ReactNode }) {
 }
 
 /** Diameter of the dial that opens under the thumb while the stick is held. */
-const DIAL = 104;
-/** Where each direction's quarter of the dial starts, for a conic gradient (0 is up, clockwise). */
-const WEDGE_FROM: Record<Direction, number> = { up: -45, right: 45, down: 135, left: 225 };
-const DIRECTIONS: Direction[] = ["up", "right", "down", "left"];
-
-/**
- * The four arrow keys as one control. Press it and it opens into a dial under
- * the thumb; lean in a direction and that quarter lights up and the arrow is
- * sent, repeating while held. Slide to another quarter without lifting.
- */
-function ArrowStick({ onArrow }: { onArrow: (data: string) => void }) {
-  const origin = useRef<{ x: number; y: number } | null>(null);
-  const direction = useRef<Direction | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [leaning, setLeaning] = useState<Direction | null>(null);
-  /** Centre of the open dial, in the body's coordinates; null while closed. */
-  const [dial, setDial] = useState<{ x: number; y: number } | null>(null);
-
-  const stop = () => {
-    clearTimeout(timer.current);
-    origin.current = null;
-    direction.current = null;
-    setLeaning(null);
-    setDial(null);
-  };
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  const lean = (next: Direction | null) => {
-    if (next === direction.current) return;
-    clearTimeout(timer.current);
-    direction.current = next;
-    setLeaning(next);
-    if (!next) return;
-    const fire = () => {
-      haptics.selection();
-      onArrow(ARROW[next]);
-    };
-    fire();
-    const repeat = () => {
-      fire();
-      timer.current = setTimeout(repeat, REPEAT_EVERY);
-    };
-    timer.current = setTimeout(repeat, REPEAT_DELAY);
-  };
-
-  return (
-    <>
-      <button
-        aria-label="Arrow keys: press and lean up, down, left or right"
-        className="relative flex size-10 shrink-0 touch-none items-center justify-center rounded-full text-foreground"
-        style={{ opacity: dial ? 0 : 1 }}
-        onPointerDown={(e) => {
-          // Don't take focus from the terminal, or the keyboard drops.
-          e.preventDefault();
-          origin.current = { x: e.clientX, y: e.clientY };
-          e.currentTarget.setPointerCapture(e.pointerId);
-          // Open the dial over the button, kept whole inside the screen (the
-          // keyboard is right below).
-          const button = e.currentTarget.getBoundingClientRect();
-          const body = document.body.getBoundingClientRect();
-          const half = DIAL / 2 + 4;
-          const clamp = (v: number, max: number) => Math.min(Math.max(v, half), max - half);
-          setDial({
-            x: clamp(button.left + button.width / 2 - body.left, body.width),
-            y: clamp(button.top + button.height / 2 - body.top, body.height),
-          });
-          haptics.impact("light");
-        }}
-        onPointerMove={(e) => {
-          if (!origin.current) return;
-          const dx = e.clientX - origin.current.x;
-          const dy = e.clientY - origin.current.y;
-          if (Math.hypot(dx, dy) < FLICK) return lean(null);
-          lean(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up");
-        }}
-        onPointerUp={stop}
-        onPointerCancel={stop}
-        // See keyTap: without these the keyboard drops when the finger lifts.
-        onTouchEnd={(e) => e.cancelable && e.preventDefault()}
-        onMouseDown={(e) => e.preventDefault()}
-      >
-        <svg viewBox="0 0 28 28" className="size-7" fill="none" aria-hidden>
-          <circle cx="14" cy="14" r="12.25" stroke="currentColor" strokeWidth="1.5" opacity="0.9" />
-          <g fill="currentColor">
-            <path d="M14 3.6l2.6 3.3h-5.2z" opacity="0.75" />
-            <path d="M14 24.4l-2.6-3.3h5.2z" opacity="0.75" />
-            <path d="M3.6 14l3.3-2.6v5.2z" opacity="0.75" />
-            <path d="M24.4 14l-3.3 2.6v-5.2z" opacity="0.75" />
-            <circle cx="14" cy="14" r="4.4" />
-          </g>
-        </svg>
-      </button>
-      {dial &&
-        createPortal(
-          <div
-            aria-hidden
-            className="m-dial pointer-events-none absolute z-40"
-            style={{ left: dial.x - DIAL / 2, top: dial.y - DIAL / 2, width: DIAL, height: DIAL }}
-          >
-            {leaning && (
-              <div
-                className="absolute inset-0 rounded-full"
-                style={{
-                  background: `conic-gradient(from ${WEDGE_FROM[leaning]}deg, hsl(var(--info)) 0deg 90deg, transparent 90deg)`,
-                }}
-              />
-            )}
-            {DIRECTIONS.map((d, i) => (
-              <div key={d} className="absolute inset-0" style={{ transform: `rotate(${i * 90}deg)` }}>
-                <div
-                  className="m-dial-arrow"
-                  style={{ opacity: leaning === d ? 1 : 0.28, borderBottomColor: leaning === d ? "#0b0b0f" : "currentColor" }}
-                />
-              </div>
-            ))}
-            <div className="m-dial-knob" />
-          </div>,
-          document.body
-        )}
-    </>
-  );
-}
 
 function bitmapToDataUrl(source: ImageBitmap | HTMLCanvasElement): string | null {
   try {
@@ -554,9 +425,22 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   const [pdfPath, setPdfPath] = useState<string | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
+  const titleRef = useRef("");
+  const [historyTitle, setHistoryTitle] = useState("");
+  const [linkedFiles, setLinkedFiles] = useState<string[]>([]);
+  const macDesktop = useConnectionStore(s => s.macDesktop);
+  const isCodex = useConnectionStore(s => {
+    const terminal = s.remoteTerminals.find(t => t.id === terminalId);
+    return terminal?.assistantCommand === "codex" || /codex/i.test(terminal?.title ?? "");
+  });
+  const showHistory = () => {
+    if (!macDesktop || !isCodex) return;
+    termRef.current?.blur();
+    setHistoryTitle(titleRef.current || " ");
+  };
   const imageAddonRef = useRef<ImageAddon | null>(null);
   const kittyAddonRef = useRef<KittyUnicodeAddon | null>(null);
-  const keyboardOpen = useUiStore((s) => s.keyboardOpen);
+  const dock = useContext(ShortcutDock);
   const ctrl = useUiStore((s) => s.ctrl);
   const alt = useUiStore((s) => s.alt);
   const shift = useUiStore((s) => s.shift);
@@ -564,7 +448,12 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   const tapRef = useRef<{ x: number; y: number; at: number } | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const longPressedRef = useRef(false);
-  const [viewingFile, setViewingFile] = useState<MobileFileTarget | null>(null);
+  const [viewingFile, setLocalFile] = useState<MobileFileTarget | null>(null);
+  const setViewingFile = (file: MobileFileTarget | null) => {
+    if (file && useConnectionStore.getState().macDesktop && !file.line) void previewOnMac(file.path);
+    else setLocalFile(file);
+  };
+
   const [viewingImage, setViewingImage] = useState<MobileInlineImage | null>(null);
   const [copySnapshot, setCopySnapshot] = useState<TerminalSnapshot | null>(null);
   const theme = useThemeStore((s) => s.resolved);
@@ -575,6 +464,27 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   const transmit = (data: string) => {
     resetKeyboard.current?.();
     const { shift, ctrl, alt } = useUiStore.getState();
+    if (takeCommand()) {
+      const term = termRef.current;
+      const send = (bytes: string) => useTerminalStore.getState().sendInput(terminalId, bytes);
+      switch (data.toLowerCase()) {
+        case "a": term?.selectAll(); break;
+        case "c": {
+          const selection = term?.getSelection();
+          if (selection) void writeClipboard(selection).catch(e => showAlert("Copy", String(e)));
+          else if (term) setCopySnapshot(snapshotTerminal(term));
+          break;
+        }
+        case "v": void readClipboard().then(text => term?.paste(text)).catch(e => showAlert("Paste", String(e))); break;
+        case "k": term?.clear(); break;
+        case "\x7f": send(DELETE_INPUT_LINE); break;
+        case "\x1b[d": send("\x01"); break;
+        case "\x1b[c": send("\x05"); break;
+        case "\x1b[a": term?.scrollToTop(); break;
+        case "\x1b[b": term?.scrollToBottom(); break;
+      }
+      return;
+    }
     let out = data;
     if (shift && !alt) {
       out = SHIFTED[data] ?? (data.length === 1 ? data.toUpperCase() : data);
@@ -676,6 +586,8 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     term.loadAddon(new WebLinksAddon((_event, uri) => openUri(uri)));
     term.loadAddon(imageAddon);
     term.loadAddon(kittyAddon);
+    titleRef.current = "";
+    term.onTitleChange(title => { titleRef.current = title; });
     term.open(host);
     const removeGestureListener = supplyGestureCoordinates(host);
     setPdfPath(null);
@@ -748,7 +660,8 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
 
     const iosKeyboard = isIOS && input ? bindIOSKeyboard(input, (data) => {
       if (term.options.scrollOnUserInput) term.scrollToBottom();
-      useTerminalStore.getState().sendInput(terminalId, data);
+      if (useUiStore.getState().cmd) transmitRef.current(data);
+      else useTerminalStore.getState().sendInput(terminalId, data);
     }) : undefined;
     resetKeyboard.current = iosKeyboard?.reset;
     term.attachCustomKeyEventHandler((event) => {
@@ -1000,6 +913,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
 
   return (
     <div className={cn("relative flex min-h-0 flex-col bg-background", className)}>
+      {historyTitle && <ConversationHistory key={terminalId} terminal={terminalId} title={historyTitle} cwd={getTerminalCwd(terminalId)} onLive={() => setHistoryTitle("")} />}
       {pdfPath && (
         <button type="button" className="absolute right-2 top-2 z-10 rounded-lg border bg-card px-3 py-2 text-sm shadow"
           onClick={() => setViewingFile({ path: pdfPath })}>Open PDF</button>
@@ -1037,6 +951,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
           const down = tapRef.current;
           if (!down) return;
           if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) {
+            tapRef.current = null;
             clearTimeout(longPressTimerRef.current);
             longPressTimerRef.current = undefined;
           }
@@ -1112,6 +1027,22 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
                 return;
               }
 
+              if (macDesktop && isCodex) {
+                const portal = useConnectionStore.getState().activePortalId;
+                const result = resolveTerminalLink(term, col, bufferRow, label =>
+                  surface<string[]>("resolve", { terminal: terminalId, title: titleRef.current, label })
+                );
+                if (result) {
+                  void result.then(paths => {
+                    if (useConnectionStore.getState().activePortalId !== portal) return;
+                    if (paths.length === 1) void previewOnMac(paths[0]);
+                    else if (paths.length > 1) setLinkedFiles(paths);
+                    else showAlert("Open file", "No file matched this link in the Codex conversation.");
+                  }).catch(e => showAlert("Open file", String(e)));
+                  return;
+                }
+              }
+
               // 4. Tap on a file path or plain URL in the logical line.
               const logical = getLogicalLine(term, bufferRow);
               if (logical && logical.full.trim()) {
@@ -1163,12 +1094,20 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       />
       <FileViewerSheet file={viewingFile} onClose={() => setViewingFile(null)} />
       <InlineImageSheet image={viewingImage} onClose={() => setViewingImage(null)} />
+      <Sheet open={linkedFiles.length > 0} onClose={() => setLinkedFiles([])} title="Open linked file">
+        {linkedFiles.map((path) => (
+          <button key={path} className="block w-full break-all border-b py-3 text-left text-sm" onClick={() => {
+            setLinkedFiles([]);
+            void previewOnMac(path);
+          }}>{path}</button>
+        ))}
+      </Sheet>
       <TerminalCopySheet snapshot={copySnapshot} onClose={() => setCopySnapshot(null)} />
-      {keyBar && (
+      {keyBar && dock && createPortal(
         // Three glass capsules: the sticky modifiers, the keys a phone keyboard
         // buries (this one scrolls sideways and fades out at its ends), and
         // the arrow stick with hide-keyboard.
-        <div className="m-capsule-bar flex shrink-0 items-center gap-2 px-2 py-1.5">
+        <div className="m-terminal-shortcuts m-capsule-bar flex shrink-0 items-center gap-2 px-2 py-1.5">
           <div className="m-capsule shrink-0">
             <button
               {...keyTap(() => {
@@ -1202,7 +1141,9 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
             </button>
           </div>
           <ScrollableKeyStrip>
+            <CommandKey onArm={() => { resetKeyboard.current?.(); termRef.current?.focus(); }} />
             {children}
+            {isCodex && macDesktop && <button className="m-capsule-key" onClick={showHistory}>History</button>}
             <BackspaceKey erase={() => erase()} />
             <button
               {...keyTap(() => erase(true))}
@@ -1223,27 +1164,9 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
               </button>
             ))}
           </ScrollableKeyStrip>
-          <div className="m-capsule m-capsule-right shrink-0">
-            <ArrowStick onArrow={transmit} />
-            <button
-              {...keyTap(() => {
-                if (keyboardOpen) (document.activeElement as HTMLElement | null)?.blur();
-                else termRef.current?.focus();
-              })}
-              aria-label={keyboardOpen ? "Hide keyboard" : "Show keyboard"}
-              aria-pressed={keyboardOpen}
-              className="m-capsule-key"
-            >
-              {/* Drawn to the arrow stick's size, so the two read as a pair. */}
-              <svg viewBox="0 0 28 28" className="size-7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <rect x="3" y="4.5" width="22" height="13.5" rx="3" />
-                <path d="M7.5 9h.01M11.8 9h.01M16.1 9h.01M20.4 9h.01M7.5 13.3h.01M20.4 13.3h.01M11.5 13.3h5" />
-                <path d={keyboardOpen ? "M10.5 22l3.5 2.6 3.5-2.6" : "M10.5 24.6L14 22l3.5 2.6"} />
-              </svg>
-            </button>
-          </div>
+          <ShortcutNavigation onArrow={transmit} onKeyboard={()=>termRef.current?.focus()}/>
         </div>
-      )}
+      , dock)}
     </div>
   );
 });

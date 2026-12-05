@@ -6,7 +6,7 @@ import type { TerminalSession } from "@/lib/terminalSessions";
 import { cn } from "@/lib/utils";
 import { haptics } from "../lib/platform";
 import { primaryHex } from "../native/chrome";
-import { nativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
+import { useNativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
 import { showAlert, useUiStore } from "../stores/uiStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { MButton, Sheet, TextInput } from "./ui";
@@ -82,6 +82,7 @@ export function useSortableTabs({
   };
 
   const getItemProps = (item: TerminalSession) => ({
+    "data-pointer-tab": true,
     onMouseDown: (e: React.MouseEvent) => {
       // Keep xterm / keyboard focused when tapping a tab.
       if (!(e.target as HTMLElement).closest("[data-tab-close]")) e.preventDefault();
@@ -326,7 +327,7 @@ export function TabManageSheets({
     haptics.selection();
   };
 
-  const useNative = nativeSheets();
+  const useNative = useNativeSheets();
   const rows: SheetRow[] = menuTab
     ? [
         {

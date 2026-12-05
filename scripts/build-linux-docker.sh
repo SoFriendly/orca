@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-# Build Orca for Linux using Docker
+# Build Tailtop for Linux using Docker
 # Usage: ./scripts/build-linux-docker.sh [major|minor|patch]
 
 # Load environment variables from .env.local if it exists
@@ -19,7 +19,7 @@ if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
   echo "Warning: TAURI_SIGNING_PRIVATE_KEY not set - updates won't be signed"
 fi
 
-echo "Building Orca for Linux via Docker..."
+echo "Building Tailtop for Linux via Docker..."
 
 # Build the Docker image
 docker build -f Dockerfile.linux -t orca-linux-builder .

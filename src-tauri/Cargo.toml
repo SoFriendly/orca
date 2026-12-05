@@ -10,6 +10,7 @@ name = "orca_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -20,6 +21,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 parking_lot = "0.12"
 log = "0.4"
+base64 = "0.23"
 # Desktop: the portal's WebSocket server. Phone: the client that connects to it.
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
@@ -38,7 +40,6 @@ thiserror = "2"
 env_logger = "0.11"
 which = "8"
 reqwest = { version = "0.13", features = ["json"] }
-base64 = "0.23"
 notify = "8"
 notify-debouncer-mini = "0.7"
 rand = "0.10"
@@ -48,6 +49,7 @@ chrono = "0.4"
 if-addrs = "0.13"
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+tempfile = "3"
 tauri-plugin-haptics = "2"
 tauri-plugin-barcode-scanner = "2"
 # UIKit-managed tab bar and navigation buttons (a side rail on iPhone Duo), from our
@@ -57,6 +59,8 @@ tauri-plugin-system-components = { git = "https://github.com/itsthisjustin/tauri
 # On macOS the same plugin puts real Liquid Glass (NSGlassEffectView, macOS 26)
 # behind the window in place of the older blur.
 [target.'cfg(target_os = "macos")'.dependencies]
+tailtop-mac = { path = "tailtop-host" }
+pulldown-cmark = { version = "0.13", default-features = false }
 tauri-plugin-system-components = { git = "https://github.com/itsthisjustin/tauri-plugin-system-components", rev = "6cb6956da5e6471f4e23dd3356e8286305eb0e32" }
 
 [target.'cfg(target_os = "ios")'.dependencies]

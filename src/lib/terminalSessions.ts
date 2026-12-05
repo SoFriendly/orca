@@ -1,6 +1,7 @@
 export interface TerminalSession {
   id: string;
   title: string;
+  assistantCommand?: string;
   cwd: string;
   type: "shell" | "assistant";
   projectId?: string | null;
