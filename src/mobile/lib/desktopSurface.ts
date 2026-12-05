@@ -1,3 +1,5 @@
+import { isMovieFilePath } from "@/lib/fileLinks";
+import { loadMovie } from "./moviePreview";
 import { create } from "zustand";
 import { takeCommand, useUiStore } from "../stores/uiStore";
 import { remote } from "./remote";
@@ -17,6 +19,29 @@ export function surface<T>(
   return remote.invoke<T>("desktop_surface", {
     request: { action, ...params },
   });
+}
+
+type FileChunk = { data: string; total: number; eof: boolean };
+export async function* macFileChunks(path: string, active: () => boolean) {
+  const portal = useConnectionStore.getState().activePortalId;
+  const current = () => active() && portal === useConnectionStore.getState().activePortalId;
+  let offset = 0;
+  let total: number | undefined;
+  while (current()) {
+    const chunk = await surface<FileChunk>("download", { path, offset });
+    if (!current()) break;
+    const length = chunk.data.length / 4 * 3 - (chunk.data.endsWith("==") ? 2 : chunk.data.endsWith("=") ? 1 : 0);
+    const received = offset + length;
+    if ((total !== undefined && total !== chunk.total) || received > chunk.total ||
+        (!length && !chunk.eof) || chunk.eof !== (received === chunk.total)) {
+      throw new Error("The file changed during download.");
+    }
+    yield { ...chunk, offset, received };
+    if (chunk.eof) return;
+    total = chunk.total;
+    offset = received;
+  }
+  throw new DOMException("Download interrupted.", "AbortError");
 }
 
 export function macKey(window: number, key: string) {
@@ -42,6 +67,7 @@ export type Viewer = {
   key: string;
   title: string;
   window?: MacWindow;
+  movie?: { controller: AbortController; percent: number; url?: string };
   error?: string;
   portal: string | null;
   project: string | null;
@@ -74,6 +100,7 @@ export function showMacWindow(window: MacWindow) {
   });
 }
 export function closeMacWindow(key: string) {
+  useMacViewer.getState().tabs.find(t => t.key === key)?.movie?.controller.abort();
   useMacViewer.setState((s) => {
     const closing = s.tabs.find((t) => t.key === key);
     const tabs = s.tabs.filter((t) => t.key !== key);
@@ -99,7 +126,25 @@ export async function previewOnMac(path: string) {
     openTab(existing);
     return;
   }
-  openTab({ key, title: path.split("/").pop() || path, ...ctx });
+  existing?.movie?.controller.abort();
+  const tab = { key, title: path.split("/").pop() || path, ...ctx };
+  if (isMovieFilePath(path)) {
+    const controller = new AbortController();
+    const update = (movie: Partial<NonNullable<Viewer["movie"]>>, error?: string) => {
+      useMacViewer.setState(s => ({ tabs: s.tabs.map(t => t.movie?.controller === controller
+        ? { ...t, movie: { ...t.movie, ...movie }, error } : t) }));
+    };
+    openTab({ ...tab, movie: { controller, percent: 0 } });
+    try {
+      const chunks = macFileChunks(path, () => !controller.signal.aborted);
+      const url = await loadMovie(path, chunks, controller.signal, percent => update({ percent }));
+      update({ url });
+    } catch (e) {
+      if (!controller.signal.aborted) update({}, String(e));
+    }
+    return;
+  }
+  openTab(tab);
   try {
     const window = await surface<MacWindow>("preview", { path });
     useMacViewer.setState((s) => ({

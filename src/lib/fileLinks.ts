@@ -20,6 +20,12 @@ export const IMAGE_EXTENSIONS = new Set([
   "avif",
 ]);
 
+const MOVIE_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm"]);
+
+export function isMovieFilePath(path: string): boolean {
+  return MOVIE_EXTENSIONS.has(path.split(".").pop()?.toLowerCase() ?? "");
+}
+
 export const FILE_EXTENSIONS = new Set([
   // JavaScript/TypeScript
   "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "jsonc",
@@ -42,6 +48,7 @@ export const FILE_EXTENSIONS = new Set([
   "lock", "log", "make", "cmake", "dockerfile", "tf", "hcl", "pbxproj", "podspec",
   // Images
   ...IMAGE_EXTENSIONS,
+  ...MOVIE_EXTENSIONS,
 ]);
 
 const SKIP_PATH_SEGMENTS = [

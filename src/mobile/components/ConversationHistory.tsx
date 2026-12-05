@@ -85,9 +85,9 @@ export function ConversationHistory({
       void openUrl(href);
       return;
     }
-    const path =
-      parseFileUri(href)?.path ??
-      resolveFilePath(href.replace(/#L\d+(?:-L?\d+)?$/, ""), cwd);
+    let local = href.replace(/#L\d+(?:-L?\d+)?$/, "");
+    try { local = decodeURIComponent(local); } catch { /* Literal percent in a filename. */ }
+    const path = parseFileUri(href)?.path ?? resolveFilePath(local, cwd);
     if (path) void previewOnMac(path);
   };
   return (

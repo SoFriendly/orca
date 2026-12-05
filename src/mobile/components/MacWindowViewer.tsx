@@ -53,6 +53,15 @@ export function MacWindowViewer({ viewer }: { viewer: Viewer }) {
       setError(String(e)),
     );
   };
+  if (viewer.movie) {
+    return <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-2">
+      {viewer.error || error ? <p role="alert" className="text-sm text-destructive">{viewer.error || error}</p>
+        : viewer.movie.url ? <video src={viewer.movie.url} controls playsInline preload="metadata"
+            aria-label={viewer.title} className="h-full w-full object-contain"
+            onError={() => setError("This video could not be played on this device.")} />
+        : <p role="status" className="text-sm text-white">Loading video · {viewer.movie.percent}%</p>}
+    </div>;
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       {(viewer?.error || error) && (

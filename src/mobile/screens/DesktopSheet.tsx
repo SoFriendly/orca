@@ -17,6 +17,7 @@ import { MacAppIcon } from "../components/MacAppIcon";
 import { IconButton, MButton, SectionLabel, Sheet, TextInput } from "../components/ui";
 import {
   surface,
+  macFileChunks,
   previewOnMac,
   showMacWindow,
   type MacWindow,
@@ -163,19 +164,7 @@ export default function DesktopSheet({
     setProgress("Downloading " + entry.name);
     let offset = 0;
     try {
-      while (
-        active.current &&
-        useConnectionStore.getState().activePortalId === portal
-      ) {
-        const f = await surface<{ data: string; total: number; eof: boolean }>(
-          "download",
-          { path: source, offset },
-        );
-        if (
-          !active.current ||
-          useConnectionStore.getState().activePortalId !== portal
-        )
-          break;
+      for await (const f of macFileChunks(source, () => active.current && useConnectionStore.getState().activePortalId === portal)) {
         const saved = await invoke<string | null>("save_mobile_download", {
           id,
           name: entry.name,
@@ -190,9 +179,7 @@ export default function DesktopSheet({
           );
           return;
         }
-        const size = atob(f.data).length;
-        if (!size) throw new Error("The file changed during download.");
-        offset += size;
+        offset = f.received;
         setProgress(
           "Downloading " +
             entry.name +
