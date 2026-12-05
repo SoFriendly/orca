@@ -137,10 +137,11 @@ export function mountTabBar(
     // A side inset well past the safe area is UIKit's vertical rail (iPhone Duo):
     // the buttons live there, not across the top of the page.
     const safe = safeAreaSides();
-    root.classList.toggle(
-      "native-rail",
-      insets.left > safe.left + 24 || insets.right > safe.right + 24
-    );
+    const hasSideRail =
+      insets.left > safe.left + 24 ||
+      insets.right > safe.right + 24 ||
+      ((insets.left >= 64 || insets.right >= 64) && insets.bottom <= 44);
+    root.classList.toggle("native-rail", hasSideRail);
   })
     .then(async (subscription) => {
       if (!live) return subscription.unregister();

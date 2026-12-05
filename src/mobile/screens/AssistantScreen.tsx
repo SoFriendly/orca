@@ -486,7 +486,7 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
           </div>
         </div>
       ) : (
-        <div className="m-bottom-inset flex min-h-0 flex-1 flex-col">
+        <div className="m-bottom-inset m-bottom-flush-keys flex min-h-0 flex-1 flex-col">
           {activeTerminalId ? (
             <RemoteXterm
               ref={terminalRef}

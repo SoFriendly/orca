@@ -187,9 +187,13 @@ html.orca-mobile.native-adaptive {
   --m-bottom-inset: max(env(safe-area-inset-bottom), var(--native-inset-bottom, 0px));
 }
 /* With the tabs in iPhone Duo's side rail nothing of ours is along the bottom:
-   content runs down to the home indicator. */
+   align the bottom edge with the side rail's bottom pill (~24px from bottom)
+   instead of reserving the full 34px safe-area inset plus extra bar padding. */
 html.orca-mobile.native-adaptive.native-rail {
-  --m-bottom-inset: env(safe-area-inset-bottom);
+  --m-bottom-inset: max(0px, calc(max(env(safe-area-inset-bottom), var(--native-inset-bottom, 0px)) - 10px));
+}
+html.orca-mobile.native-adaptive.native-rail:not(.keyboard-open) .m-bottom-flush-keys .m-capsule-bar {
+  padding-bottom: 0;
 }
 /* The HTML tab bar sits below the content and pads for the home indicator itself. */
 html.orca-mobile.html-chrome {
