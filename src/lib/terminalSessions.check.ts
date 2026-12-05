@@ -1,6 +1,6 @@
 // Self-check: node --experimental-strip-types src/lib/terminalSessions.check.ts
 import assert from "node:assert/strict";
-import { belongsToProject, type TerminalSession } from "./terminalSessions.ts";
+import { belongsToProject, isTerminalProbeReply, type TerminalSession } from "./terminalSessions.ts";
 
 const project = { id: "p", path: "/work/app", folders: [{ path: "/other/lib" }] };
 const session: TerminalSession = { id: "s", cwd: "/work/app", title: "Shell", type: "shell" };
@@ -30,3 +30,11 @@ assert.ok(belongsToProject(chellSession, workspace, [standalone, workspace]));
 const staleSession: TerminalSession = { ...session, cwd: "/work/chell", projectId: "stale-uuid-not-in-db" };
 assert.ok(belongsToProject(staleSession, standalone, [standalone, workspace]));
 assert.ok(!belongsToProject({ ...staleSession, cwd: "/elsewhere" }, standalone, [standalone, workspace]));
+
+// Codex and Claude query cursor position and keyboard modes while drawing.
+for (const reply of ["\x1b[11;4R", "\x1b[?11;4R", "\x1b[?0u", "\x1b[>0;276;0c"]) {
+  assert.ok(isTerminalProbeReply(reply));
+}
+for (const key of ["a", "\r", "\x7f", "\x1b[A", "\x1b[97;5u", "\x1b[200~paste\x1b[201~"]) {
+  assert.ok(!isTerminalProbeReply(key));
+}

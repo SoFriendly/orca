@@ -1,7 +1,6 @@
 import { bindIOSKeyboard, isNativeTextKey } from "../lib/iosTerminalKeyboard";
 import { keyboardCorrection } from "../lib/keyboardCorrection";
-import { inferReplayCols } from "../lib/replayWidth";
-import { DELETE_INPUT_LINE } from "@/lib/terminalSessions";
+import { DELETE_INPUT_LINE, isTerminalProbeReply } from "@/lib/terminalSessions";
 import { useConnectionStore } from "../stores/connectionStore";
 // A terminal running on the desktop, drawn here with xterm.js.
 import { createPortal } from "react-dom";
@@ -371,19 +370,6 @@ function ArrowStick({ onArrow }: { onArrow: (data: string) => void }) {
   );
 }
 
-function isTerminalProbeReply(data: string): boolean {
-  return (
-    data.startsWith("\x1b_G") ||
-    data.startsWith("\x1bP>|") ||
-    data.startsWith("\x1b]1337;ReportCellSize=") ||
-    data.startsWith("\x1b]10;") ||
-    data.startsWith("\x1b]11;") ||
-    /^\x1b\[\?[\d;]+[cS]$/.test(data) ||
-    /^\x1b\[[468];[\d;]*t$/.test(data) ||
-    /^\x1b\[\d+;\d+R$/.test(data)
-  );
-}
-
 function bitmapToDataUrl(source: ImageBitmap | HTMLCanvasElement): string | null {
   try {
     if (source instanceof HTMLCanvasElement) return source.toDataURL("image/png");
@@ -659,13 +645,8 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
         activate: (_event, uri) => openUri(uri),
       },
     });
-    const isPhoneOwned = () =>
-      Boolean(
-        useConnectionStore.getState().remoteTerminals.find((rt) => rt.id === terminalId)?.spawnedByPhone,
-      );
-
     const fit = new FitAddon();
-    const imageAddon = new ImageAddon({ enableSizeReports: isPhoneOwned() });
+    const imageAddon = new ImageAddon();
     const kittyAddon = new KittyUnicodeAddon();
     term.loadAddon(fit);
     term.loadAddon(new Unicode11Addon());
@@ -676,7 +657,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     term.open(host);
     // Answer XTVERSION so phone-spawned assistants also detect iTerm2 inline images.
     term.parser.registerCsiHandler({ prefix: ">", final: "q" }, () => {
-      if (isPhoneOwned()) term.input("\x1bP>|iTerm2 3.6.0\x1b\\", false);
+      term.input("\x1bP>|iTerm2 3.6.0\x1b\\", false);
       return true;
     });
     // Pointer/trackpad file link provider on non-iOS; touch taps are handled in onPointerUp
@@ -802,7 +783,6 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     let isReplaying = true;
     let awaitingReplay = false;
     let pendingReplay: Uint8Array[] = [];
-    let replayTimeout: ReturnType<typeof setTimeout> | undefined;
     let replayEpoch = 0;
 
     const onData = term.onData((data) => {
@@ -811,9 +791,13 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
         return;
       }
       imeEcho = undefined;
-      // Suppress automated terminal capability replies during replay or when
-      // the desktop Terminal owns this PTY so stray escape bytes never leak into input.
-      if (isTerminalProbeReply(data) && (isReplaying || !isPhoneOwned())) return;
+      // Replaying a query must never inject its historical reply into the live PTY.
+      if (isTerminalProbeReply(data)) {
+        if (!isReplaying) {
+          store.sendInput(terminalId, data, true);
+        }
+        return;
+      }
       transmitRef.current(data);
     });
 
@@ -829,10 +813,10 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       }
       const size = fit.proposeDimensions();
       if (!size || size.cols < 2 || size.rows < 1) return;
-      term.resize(size.cols, size.rows);
       const dimensions = `${size.cols}x${size.rows}`;
       if (lastSize === dimensions) return;
       const resize = () => {
+        term.resize(size.cols, size.rows);
         lastSize = dimensions;
         store.resizeTerminal(terminalId, size.cols, size.rows).catch(() => {
           if (lastSize === dimensions) lastSize = "";
@@ -842,43 +826,16 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       else resize();
     };
 
-    const flushReplay = (info?: { cols?: number; rows?: number }) => {
+    const flushReplay = ({ cols, rows }: { cols: number; rows: number }) => {
       if (!awaitingReplay || disposed) return;
       awaitingReplay = false;
-      clearTimeout(replayTimeout);
-      replayTimeout = undefined;
       const epoch = replayEpoch;
 
       const chunks = pendingReplay;
       pendingReplay = [];
 
-      const target = host.clientWidth && host.clientHeight ? fit.proposeDimensions() : null;
-      const phoneCols = target && target.cols >= 2 ? target.cols : term.cols;
-      const phoneRows = target && target.rows >= 1 ? target.rows : term.rows;
-
-      const session = useConnectionStore.getState().remoteTerminals.find((rt) => rt.id === terminalId);
-      const inferredCols = inferReplayCols(chunks);
-      const reportedCols = info?.cols ?? session?.cols;
-      const reportedRows = info?.rows ?? session?.rows;
-
-      // Replay cursor-addressed output (Claude Code, Codex, etc.) at the width
-      // those bytes were rendered for, then reflow cleanly down to phone width
-      // before telling the desktop PTY to resize.
-      let replayCols = phoneCols;
-      if (inferredCols && inferredCols > phoneCols) {
-        replayCols = inferredCols;
-      } else if (reportedCols && reportedCols > phoneCols) {
-        replayCols = reportedCols;
-      }
-      replayCols = Math.max(phoneCols, Math.min(320, replayCols));
-      const replayRows =
-        replayCols > phoneCols
-          ? Math.max(phoneRows, Math.min(120, reportedRows ?? 48))
-          : phoneRows;
-
-      if (term.cols !== replayCols || term.rows !== replayRows) {
-        term.resize(replayCols, replayRows);
-      }
+      // Cursor addressing during replay depends on both dimensions.
+      term.resize(cols, rows);
       for (const chunk of chunks) {
         term.write(chunk);
       }
@@ -893,18 +850,17 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
 
     const startAttach = (resetTerm: boolean) => {
       replayEpoch++;
-      clearTimeout(replayTimeout);
       clearTimeout(resizeTimer);
-      pendingReplay = [];
+      // A phone-spawned PTY is already streaming before its view mounts.
+      // The portal only sends history when adding a new watcher.
+      pendingReplay = resetTerm ? [] : store.getOutput(terminalId);
       isReplaying = true;
       awaitingReplay = true;
-      if (resetTerm) term.reset();
-      store.clearOutput(terminalId);
+      if (resetTerm) {
+        term.reset();
+        store.clearOutput(terminalId);
+      }
       useConnectionStore.getState().attachTerminal(terminalId, true);
-      const epoch = replayEpoch;
-      replayTimeout = setTimeout(() => {
-        if (epoch === replayEpoch && !disposed) flushReplay();
-      }, 650);
     };
 
     const unsubscribe = store.subscribe(terminalId, (chunk) => {
@@ -963,7 +919,6 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       clearTimeout(resizeTimer);
       clearTimeout(echoTimer);
       clearTimeout(detachTimer);
-      clearTimeout(replayTimeout);
       clearTimeout(longPressTimerRef.current);
       unsubConn();
       unsubAttach();

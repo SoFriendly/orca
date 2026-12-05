@@ -393,16 +393,9 @@ async fn serve_client(inner: Arc<Inner>, state: Arc<AppState>, stream: TcpStream
         }
     }
 
-    let orphaned: Vec<String> = {
-        let mut clients = inner.clients.lock();
-        let watched = clients.remove(&client_id).map(|c| c.terminals).unwrap_or_default();
-        watched
-            .into_iter()
-            .filter(|tid| !clients.values().any(|c| c.terminals.contains(tid)))
-            .collect()
-    };
-    for tid in orphaned {
-        super::restore_desktop_terminal_size(&state, &tid);
+    let watched = inner.clients.lock().remove(&client_id).map(|c| c.terminals).unwrap_or_default();
+    for tid in watched {
+        super::release_mobile_terminal(&state, &tid, client_id);
     }
     inner.pending.lock().retain(|_, c| *c != client_id);
     emit_state(&inner);
@@ -548,16 +541,29 @@ fn handle_message(inner: &Arc<Inner>, state: &Arc<AppState>, client_id: u64, mes
             let _ = inner.app.emit_to("main", "portal-command", forwarded);
         }
 
-        "terminal_input" => {
+        "terminal_input" | "terminal_resize" => {
             let terminal_id = str_field("terminalId");
-            let data = str_field("data");
-            if let Some(client) = inner.clients.lock().get_mut(&client_id) {
-                client.terminals.insert(terminal_id.clone());
+            if !inner.clients.lock().get(&client_id).is_some_and(|c| c.terminals.contains(&terminal_id)) {
+                return;
             }
+            let is_reply = message["reply"].as_bool().unwrap_or(false);
             let mut terminals = state.terminals.lock();
             if let Some(terminal) = terminals.get_mut(&terminal_id) {
-                let _ = terminal.writer.write_all(data.as_bytes());
-                let _ = terminal.writer.flush();
+                if is_reply {
+                    if terminal.mobile_controller != Some(client_id) {
+                        return;
+                    }
+                } else if let (Some(cols), Some(rows)) = (message["cols"].as_u64(), message["rows"].as_u64()) {
+                    let (Ok(cols), Ok(rows)) = (u16::try_from(cols), u16::try_from(rows)) else { return };
+                    if cols < 2 || rows < 1 || terminal.resize((cols, rows)).is_err() {
+                        return;
+                    }
+                    terminal.mobile_controller = Some(client_id);
+                }
+                if msg_type == "terminal_input" {
+                    let _ = terminal.writer.write_all(str_field("data").as_bytes());
+                    let _ = terminal.writer.flush();
+                }
             }
         }
 
@@ -582,16 +588,10 @@ fn handle_message(inner: &Arc<Inner>, state: &Arc<AppState>, client_id: u64, mes
 
         "detach_terminal" => {
             let terminal_id = str_field("terminalId");
-            let still_watched = {
-                let mut clients = inner.clients.lock();
-                if let Some(client) = clients.get_mut(&client_id) {
-                    client.terminals.remove(&terminal_id);
-                }
-                clients.values().any(|c| c.terminals.contains(&terminal_id))
-            };
-            if !still_watched {
-                super::restore_desktop_terminal_size(state, &terminal_id);
+            if let Some(client) = inner.clients.lock().get_mut(&client_id) {
+                client.terminals.remove(&terminal_id);
             }
+            super::release_mobile_terminal(state, &terminal_id, client_id);
         }
 
         "kill_terminal" => {

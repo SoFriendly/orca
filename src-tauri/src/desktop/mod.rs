@@ -243,6 +243,7 @@ pub struct TerminalState {
     pub started: std::time::Instant,
     pub output_buffer: Arc<Mutex<Vec<u8>>>,  // Buffer for recent output (for mobile attach)
     pub child_pid: Option<u32>,  // PID of the child shell process for explicit cleanup
+    mobile_controller: Option<u64>,
     pub current_size: (u16, u16),  // Actual PTY (cols, rows)
     pub desktop_size: Option<(u16, u16)>,  // Last (cols, rows) owned by desktop
 }
@@ -839,6 +840,7 @@ fn spawn_terminal(
         started: std::time::Instant::now(),
         output_buffer,
         child_pid,
+        mobile_controller: None,
         current_size: (initial_cols, initial_rows),
         desktop_size: if spawned_by_phone { None } else { Some((initial_cols, initial_rows)) },
     };
@@ -860,10 +862,38 @@ fn spawn_terminal(
     Ok(id)
 }
 
+impl TerminalState {
+    fn resize(&mut self, size: (u16, u16)) -> Result<(), String> {
+        if size != self.current_size {
+            let (cols, rows) = size;
+            self.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+                .map_err(|e| e.to_string())?;
+            self.current_size = size;
+            self.info.cols = cols;
+            self.info.rows = rows;
+        }
+        Ok(())
+    }
+
+    fn use_desktop_size(&mut self) -> Result<(), String> {
+        if let Some(size) = self.desktop_size {
+            self.resize(size)?;
+        }
+        self.mobile_controller = None;
+        Ok(())
+    }
+}
+
 #[tauri::command]
-fn write_terminal(id: String, data: String, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
+fn write_terminal(id: String, data: String, reply: Option<bool>, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
     let mut terminals = state.terminals.lock();
     if let Some(terminal) = terminals.get_mut(&id) {
+        if terminal.mobile_controller.is_some() {
+            if reply.unwrap_or(false) {
+                return Ok(());
+            }
+            terminal.use_desktop_size()?;
+        }
         terminal
             .writer
             .write_all(data.as_bytes())
@@ -895,68 +925,23 @@ fn resize_terminal(
     id: String,
     cols: u16,
     rows: u16,
-    from_mobile: Option<bool>,
-    app: tauri::AppHandle,
+    passive: Option<bool>,
     state: tauri::State<Arc<AppState>>,
 ) -> Result<(), String> {
-    let mobile = from_mobile.unwrap_or(false);
-    let mut resized_remotely = false;
-    {
-        let mut terminals = state.terminals.lock();
-        if let Some(terminal) = terminals.get_mut(&id) {
-            if !mobile {
-                terminal.desktop_size = Some((cols, rows));
-            }
-            if terminal.current_size != (cols, rows) {
-                terminal
-                    .master
-                    .resize(PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    })
-                    .map_err(|e| e.to_string())?;
-                terminal.current_size = (cols, rows);
-                terminal.info.cols = cols;
-                terminal.info.rows = rows;
-                if mobile {
-                    resized_remotely = true;
-                }
-            }
+    if let Some(terminal) = state.terminals.lock().get_mut(&id) {
+        terminal.desktop_size = Some((cols, rows));
+        if !passive.unwrap_or(false) || terminal.mobile_controller.is_none() {
+            terminal.use_desktop_size()?;
         }
-    }
-    if resized_remotely {
-        let _ = app.emit(
-            "terminal-remote-resized",
-            serde_json::json!({ "id": id, "cols": cols, "rows": rows }),
-        );
     }
     Ok(())
 }
 
-/// Restore a terminal's PTY back to the desktop's dimensions once no phone is
-/// watching it anymore.
-fn restore_desktop_terminal_size(state: &AppState, id: &str) {
-    let mut terminals = state.terminals.lock();
-    if let Some(terminal) = terminals.get_mut(id) {
-        if let Some((cols, rows)) = terminal.desktop_size {
-            if terminal.current_size != (cols, rows) {
-                if terminal
-                    .master
-                    .resize(PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    })
-                    .is_ok()
-                {
-                    terminal.current_size = (cols, rows);
-                    terminal.info.cols = cols;
-                    terminal.info.rows = rows;
-                }
-            }
+/// Another viewer may already have taken control while this phone was disconnecting.
+fn release_mobile_terminal(state: &AppState, id: &str, client_id: u64) {
+    if let Some(terminal) = state.terminals.lock().get_mut(id) {
+        if terminal.mobile_controller == Some(client_id) {
+            let _ = terminal.use_desktop_size();
         }
     }
 }

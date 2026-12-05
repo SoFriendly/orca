@@ -78,7 +78,8 @@ interface ConnectionStore {
   requestStatus: () => void;
   ensureConnected: () => void;
   invoke: <T>(command: string, params?: Record<string, unknown>) => Promise<T>;
-  sendTerminalInput: (terminalId: string, data: string) => void;
+  sendTerminalInput: (terminalId: string, data: string, size?: { cols: number; rows: number }, reply?: boolean) => void;
+  sendTerminalSize: (terminalId: string, cols: number, rows: number) => Promise<void>;
   attachTerminal: (terminalId: string, replay?: boolean) => void;
   detachTerminal: (terminalId: string) => void;
 }
@@ -446,9 +447,11 @@ export const useConnectionStore = create<ConnectionStore>()(
       invoke: <T,>(command: string, params: Record<string, unknown> = {}) =>
         remote.invoke<T>(command, params),
 
-      sendTerminalInput: (terminalId, data) => {
-        remote.send({ type: "terminal_input", terminalId, data }).catch(() => {});
+      sendTerminalInput: (terminalId, data, size, reply) => {
+        remote.send({ type: "terminal_input", terminalId, data, ...size, reply }).catch(() => {});
       },
+
+      sendTerminalSize: (terminalId, cols, rows) => remote.send({ type: "terminal_resize", terminalId, cols, rows }),
 
       attachTerminal: (terminalId, replay = true) => {
         remote.send({ type: "attach_terminal", terminalId, replay }).catch(() => {});
@@ -580,11 +583,12 @@ function handleMessage(message: RemoteMessage) {
 
     case "attach_terminal_response": {
       const terminalId = message.terminalId as string;
-      const cols = typeof message.cols === "number" ? message.cols : undefined;
-      const rows = typeof message.rows === "number" ? message.rows : undefined;
-      import("./terminalStore").then(({ useTerminalStore }) => {
-        useTerminalStore.getState().notifyAttached(terminalId, { cols, rows });
-      });
+      const { cols, rows } = message;
+      if (message.success && typeof cols === "number" && typeof rows === "number") {
+        import("./terminalStore").then(({ useTerminalStore }) => {
+          useTerminalStore.getState().notifyAttached(terminalId, { cols, rows });
+        });
+      }
       break;
     }
 

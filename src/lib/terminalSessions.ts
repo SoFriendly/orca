@@ -41,3 +41,17 @@ export function belongsToProject(session: TerminalSession, project: ProjectLocat
 
 // Readline-style editors: move to the end, then erase back to the beginning.
 export const DELETE_INPUT_LINE = "\x05\x15";
+
+export function isTerminalProbeReply(data: string): boolean {
+  return (
+    data.startsWith("\x1b_G") ||
+    data.startsWith("\x1bP") ||
+    data.startsWith("\x1b]1337;ReportCellSize=") ||
+    /^\x1b\](?:4|10|11|12);/.test(data) ||
+    /^\x1b\[[?>][\d;]+[cuS]$/.test(data) ||
+    /^\x1b\[[468];[\d;]*t$/.test(data) ||
+    /^\x1b\[\??\d+;\d+R$/.test(data) ||
+    /^\x1b\[\??\d+;\d+\$y$/.test(data) || /^\x1b\[(?:0|\?997;\d+)n$/.test(data) ||
+    data === "\x1b[I" || data === "\x1b[O"
+  );
+}

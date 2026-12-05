@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { useConnectionStore } from "./connectionStore";
 
 type OutputListener = (chunk: Uint8Array) => void;
-export type AttachInfo = { cols?: number; rows?: number };
+export type AttachInfo = { cols: number; rows: number };
 type AttachListener = (info: AttachInfo) => void;
 
 // Raw output lives outside React state: it arrives many times a second and
@@ -10,6 +10,7 @@ type AttachListener = (info: AttachInfo) => void;
 // chunk can end halfway through a UTF-8 character.
 const MAX_BUFFER_BYTES = 1024 * 1024;
 const buffers = new Map<string, { chunks: Uint8Array[]; size: number }>();
+const sizes = new Map<string, { cols: number; rows: number }>();
 const listeners = new Map<string, Set<OutputListener>>();
 const attachListeners = new Map<string, Set<AttachListener>>();
 
@@ -17,7 +18,7 @@ interface TerminalStore {
   spawnTerminal: (cwd: string, command?: string, type?: "shell" | "assistant", title?: string) => Promise<string>;
   killTerminal: (terminalId: string) => Promise<void>;
   renameTerminal: (terminalId: string, title: string) => Promise<void>;
-  sendInput: (terminalId: string, data: string) => void;
+  sendInput: (terminalId: string, data: string, reply?: boolean) => void;
   appendOutput: (terminalId: string, data: Uint8Array) => void;
   /** Everything buffered so far, for a view that is just mounting. */
   getOutput: (terminalId: string) => Uint8Array[];
@@ -36,6 +37,7 @@ interface TerminalStore {
 
 function forget(terminalId: string) {
   buffers.delete(terminalId);
+  sizes.delete(terminalId);
   listeners.delete(terminalId);
   attachListeners.delete(terminalId);
 }
@@ -78,8 +80,8 @@ export const useTerminalStore = create<TerminalStore>(() => ({
     requestStatus();
   },
 
-  sendInput: (terminalId, data) => {
-    useConnectionStore.getState().sendTerminalInput(terminalId, data);
+  sendInput: (terminalId, data, reply) => {
+    useConnectionStore.getState().sendTerminalInput(terminalId, data, sizes.get(terminalId), reply);
   },
 
   appendOutput: (terminalId, data) => {
@@ -126,8 +128,9 @@ export const useTerminalStore = create<TerminalStore>(() => ({
     buffers.set(terminalId, { chunks: [], size: 0 });
   },
 
-  resizeTerminal: async (terminalId, cols, rows) => {
-    await useConnectionStore.getState().invoke("resize_terminal", { id: terminalId, cols, rows });
+  resizeTerminal: (terminalId, cols, rows) => {
+    sizes.set(terminalId, { cols, rows });
+    return useConnectionStore.getState().sendTerminalSize(terminalId, cols, rows);
   },
 
   prune: (liveIds) => {
@@ -138,6 +141,7 @@ export const useTerminalStore = create<TerminalStore>(() => ({
 
   reset: () => {
     buffers.clear();
+    sizes.clear();
     listeners.clear();
     attachListeners.clear();
   },

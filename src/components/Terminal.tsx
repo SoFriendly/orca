@@ -8,8 +8,7 @@ import { ImageAddon } from "@xterm/addon-image";
 import { KittyUnicodeAddon } from "@/lib/kittyUnicodeAddon";
 import { parseFileUri } from "@/lib/fileLinks";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { DELETE_INPUT_LINE } from "@/lib/terminalSessions";
+import { DELETE_INPUT_LINE, isTerminalProbeReply } from "@/lib/terminalSessions";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -122,7 +121,6 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
   const fitAddonRef = useRef<FitAddon | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const linkProviderRef = useRef<FilePathLinkProvider | null>(null);
-  const ptyResizedRemotelyRef = useRef(false);
   const syncPtySizeRef = useRef<((force?: boolean) => void) | null>(null);
   const [terminalId, setTerminalId] = useState<string | null>(null);
   const mountedRef = useRef(false);
@@ -501,28 +499,20 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
         terminal.write(bytes);
       });
 
-      const unlistenRemoteResize = await listen<{ id: string }>("terminal-remote-resized", ({ payload }) => {
-        if (payload?.id === activeId) {
-          ptyResizedRemotelyRef.current = true;
-        }
-      });
-
       if (!mountedRef.current) {
         unlisten();
-        unlistenRemoteResize();
         terminal.dispose();
         if (!id) invoke("kill_terminal", { id: activeId }).catch(() => {});
         return;
       }
       invoke("replay_terminal", { id: activeId }).catch(() => {});
-      if (id) invoke("resize_terminal", { id, cols, rows }).catch(() => {});
+      if (id) invoke("resize_terminal", { id, cols, rows, passive: true }).catch(() => {});
 
       // Record commands to project history.
       // On Enter, read the terminal buffer line at the cursor and strip the prompt.
       // This works regardless of how input arrived (typed, pasted, shell history).
       const dataDisposable = terminal.onData((data) => {
-        if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
-        invoke("write_terminal", { id: activeId, data }).catch(() => {});
+        invoke("write_terminal", { id: activeId, data, reply: isTerminalProbeReply(data) }).catch(() => {});
         if (isAssistant) return;
 
         if (data === "\r") {
@@ -558,8 +548,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
       const resizeDisposable = terminal.onResize(({ cols: nextCols, rows: nextRows }) => {
         lastCols = nextCols;
         lastRows = nextRows;
-        ptyResizedRemotelyRef.current = false;
-        invoke("resize_terminal", { id: activeId, cols: nextCols, rows: nextRows }).catch(() => {});
+        invoke("resize_terminal", { id: activeId, cols: nextCols, rows: nextRows, passive: true }).catch(() => {});
       });
 
       const safeFit = (force = false) => {
@@ -569,11 +558,10 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
             if (
               terminal.cols >= 5 &&
               terminal.rows >= 2 &&
-              (force || ptyResizedRemotelyRef.current || terminal.cols !== lastCols || terminal.rows !== lastRows)
+              (force || terminal.cols !== lastCols || terminal.rows !== lastRows)
             ) {
               lastCols = terminal.cols; lastRows = terminal.rows;
-              ptyResizedRemotelyRef.current = false;
-              invoke("resize_terminal", { id: activeId, cols: terminal.cols, rows: terminal.rows }).catch(() => {});
+              invoke("resize_terminal", { id: activeId, cols: terminal.cols, rows: terminal.rows, passive: !force }).catch(() => {});
             }
           }
         } catch {}
@@ -607,7 +595,6 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
         container.removeEventListener("copy", handleCopy, true);
         container.removeEventListener('contextmenu', handleContextMenu as EventListener);
         unlisten();
-        unlistenRemoteResize();
         terminal.dispose();
         if (!id) invoke("kill_terminal", { id: activeId }).catch(() => {});
       };
@@ -642,19 +629,16 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
   useEffect(() => {
     if (visible && terminalRef.current && fitAddonRef.current && terminalId) {
       terminalRef.current.focus();
-      const t = setTimeout(() => {
-        syncPtySizeRef.current?.(true);
-      }, 100);
+      const t = setTimeout(() => syncPtySizeRef.current?.(), 100);
       return () => clearTimeout(t);
     }
   }, [visible, terminalId]);
 
-  // Window focus: reclaim PTY geometry if a phone resized it, and focus if requested
+  // Bringing the desktop window forward can focus its input without resizing a phone session.
   useEffect(() => {
     if (!visible || !terminalId) return;
     const unlisten = getCurrentWindow().onFocusChanged(({ payload }) => {
       if (!payload) return;
-      if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
       if (autoFocusOnWindowFocus && terminalRef.current) terminalRef.current.focus();
     });
     return () => { unlisten.then(fn => fn()); };
@@ -665,11 +649,10 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
     <>
       <div className="h-full w-full p-1" style={{ transform: "translateZ(0)" }}
         onPointerDown={() => {
-          if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
+          syncPtySizeRef.current?.(true);
         }}
         onClick={() => {
           closeContextMenu();
-          if (ptyResizedRemotelyRef.current) syncPtySizeRef.current?.(true);
           terminalRef.current?.focus();
         }}
         onMouseUp={() => {

@@ -176,7 +176,7 @@ async function handleCommand(message: Record<string, unknown>) {
 
   // AI commands use this desktop's provider and key; the phone holds neither.
   const finalParams = { ...params };
-  if (command === "spawn_terminal" || command === "resize_terminal") finalParams.fromMobile = true;
+  if (command === "spawn_terminal") finalParams.fromMobile = true;
   const usesDesktopAI = command === "generate_commit_message" || command === "ai_shell_command";
   if (usesDesktopAI) {
     // The project window may have saved credentials while the portal window was hidden.
