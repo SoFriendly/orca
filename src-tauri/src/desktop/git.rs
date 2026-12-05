@@ -1695,14 +1695,15 @@ impl GitService {
 
     // === Image diff support ===
 
-    pub fn get_old_file_content(repo_path: &str, file_path: &str) -> Result<Vec<u8>, String> {
+    pub fn get_file_at_revision(repo_path: &str, file_path: &str, revision: &str, max_bytes: Option<usize>) -> Result<Vec<u8>, String> {
         let repo = Repository::open(repo_path).map_err(|e| e.to_string())?;
-        let head = repo.head().map_err(|e| e.to_string())?;
-        let tree = head.peel_to_tree().map_err(|e| e.to_string())?;
+        let object = repo.revparse_single(revision).map_err(|e| e.to_string())?;
+        let tree = object.peel_to_tree().map_err(|e| e.to_string())?;
         let entry = tree.get_path(std::path::Path::new(file_path))
-            .map_err(|_| format!("File {} not found in HEAD", file_path))?;
+            .map_err(|_| format!("File {file_path} not found in {revision}"))?;
         let blob = repo.find_blob(entry.id())
             .map_err(|e| format!("Failed to read blob: {}", e))?;
+        if max_bytes.is_some_and(|max| blob.size() > max) { return Err("File is too large to preview".into()); }
         Ok(blob.content().to_vec())
     }
 

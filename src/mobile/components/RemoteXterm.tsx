@@ -1,3 +1,4 @@
+import { watchTerminalPdf } from "@/lib/terminalPdf";
 import { bindIOSKeyboard, isNativeTextKey } from "../lib/iosTerminalKeyboard";
 import { keyboardCorrection } from "../lib/keyboardCorrection";
 import { DELETE_INPUT_LINE, isTerminalProbeReply } from "@/lib/terminalSessions";
@@ -19,7 +20,7 @@ import { KittyUnicodeAddon } from "@/lib/kittyUnicodeAddon";
 import { findFileLinksInLine, parseFileUri, resolveFilePath } from "@/lib/fileLinks";
 import { haptics, isIOS, keyTap } from "../lib/platform";
 import { useUiStore } from "../stores/uiStore";
-import { useTerminalStore } from "../stores/terminalStore";
+import { useTerminalStore, type AttachInfo } from "../stores/terminalStore";
 import { useThemeStore, type ResolvedTheme } from "../stores/themeStore";
 import {
   FileViewerSheet,
@@ -74,6 +75,25 @@ function terminalTheme(theme: ResolvedTheme, light: boolean): ITheme {
   };
 }
 
+// xterm's touch recognizer supplies page coordinates, but its mouse reporter
+// reads client coordinates. Momentum events reuse the last finger position.
+function supplyGestureCoordinates(host: HTMLElement) {
+  let point: { clientX: number; clientY: number } | undefined;
+  const update = (event: Event) => {
+    const gesture = event as MouseEvent;
+    if (event.type === "-xterm-gesturestart") point = undefined;
+    if (Number.isFinite(gesture.pageX) && Number.isFinite(gesture.pageY)) {
+      point = { clientX: gesture.pageX - window.scrollX, clientY: gesture.pageY - window.scrollY };
+    }
+    if (point && !Number.isFinite(gesture.clientX)) Object.assign(event, point);
+  };
+  const events = ["-xterm-gesturestart", "-xterm-gesturechange"];
+  for (const name of events) host.addEventListener(name, update, true);
+  return () => {
+    for (const name of events) host.removeEventListener(name, update, true);
+  };
+}
+
 export interface RemoteXtermHandle {
   focus: () => void;
   blur: () => void;
@@ -92,6 +112,7 @@ interface Props {
   fontSize?: number;
   /** Show the row of keys a phone keyboard lacks (Esc, Tab, Ctrl, arrows). */
   keyBar?: boolean;
+  children?: React.ReactNode;
 }
 
 const KEYS: { label: string; data: string; aria?: string }[] = [
@@ -527,9 +548,10 @@ function snapshotTerminal(term: XTerm, targetBufferRow?: number): TerminalSnapsh
 }
 
 const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
-  { terminalId, className, fontSize = 13, keyBar = true },
+  { terminalId, className, fontSize = 13, keyBar = true, children },
   ref
 ) {
+  const [pdfPath, setPdfPath] = useState<string | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const imageAddonRef = useRef<ImageAddon | null>(null);
@@ -655,6 +677,9 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     term.loadAddon(imageAddon);
     term.loadAddon(kittyAddon);
     term.open(host);
+    const removeGestureListener = supplyGestureCoordinates(host);
+    setPdfPath(null);
+    const pdfWatcher = watchTerminalPdf(term, setPdfPath);
     // Answer XTVERSION so phone-spawned assistants also detect iTerm2 inline images.
     term.parser.registerCsiHandler({ prefix: ">", final: "q" }, () => {
       term.input("\x1bP>|iTerm2 3.6.0\x1b\\", false);
@@ -801,6 +826,9 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       transmitRef.current(data);
     });
 
+    // Default mouse encoding uses byte coordinates outside the UTF-8 text path.
+    const onBinary = term.onBinary((data) => store.sendInput(terminalId, btoa(data), false, "base64"));
+
     // Resize the local xterm and desktop PTY once any width-matched replay finishes.
     let lastSize = "";
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -826,7 +854,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       else resize();
     };
 
-    const flushReplay = ({ cols, rows }: { cols: number; rows: number }) => {
+    const flushReplay = ({ cols, rows, alternateScreen, mouseModes }: AttachInfo) => {
       if (!awaitingReplay || disposed) return;
       awaitingReplay = false;
       const epoch = replayEpoch;
@@ -836,10 +864,12 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
 
       // Cursor addressing during replay depends on both dimensions.
       term.resize(cols, rows);
+      // A long replay may start after the agent entered the alternate screen.
+      if (alternateScreen) term.write("\x1b[?1049h");
       for (const chunk of chunks) {
         term.write(chunk);
       }
-      term.write("", () => {
+      term.write(mouseModes ?? "", () => {
         if (epoch !== replayEpoch || disposed) return;
         isReplaying = false;
         lastSize = "";
@@ -929,9 +959,12 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       input?.removeEventListener("input", afterInput);
       observer.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      removeGestureListener();
+      onBinary.dispose();
       onData.dispose();
       fileLinkDisposable?.dispose();
       unsubscribe();
+      pdfWatcher.dispose();
       term.dispose();
       termRef.current = null;
       imageAddonRef.current = null;
@@ -966,11 +999,16 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   };
 
   return (
-    <div className={cn("flex min-h-0 flex-col bg-background", className)}>
+    <div className={cn("relative flex min-h-0 flex-col bg-background", className)}>
+      {pdfPath && (
+        <button type="button" className="absolute right-2 top-2 z-10 rounded-lg border bg-card px-3 py-2 text-sm shadow"
+          onClick={() => setViewingFile({ path: pdfPath })}>Open PDF</button>
+      )}
       <div
         ref={hostRef}
         className="min-h-0 flex-1 overflow-hidden"
         onPointerDown={(e) => {
+          if (e.pointerType === "touch") e.preventDefault();
           tapRef.current = { x: e.clientX, y: e.clientY, at: e.timeStamp };
           longPressedRef.current = false;
           clearTimeout(longPressTimerRef.current);
@@ -1091,10 +1129,11 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
                 const hit = fileLinks.find(
                   (l) =>
                     offset >= l.startIndex &&
-                    offset < l.endIndex &&
-                    (l.path.includes("/") || l.line !== undefined),
+                    offset < l.endIndex,
                 );
-                if (hit) {
+                // A TUI may show just a filename for a link into another directory.
+                // Let it resolve that label using its own mouse handler.
+                if (hit && (term.modes.mouseTrackingMode === "none" || hit.path.includes("/") || hit.line !== undefined)) {
                   haptics.selection();
                   const cwd = getTerminalCwd(terminalId);
                   setViewingFile({
@@ -1109,6 +1148,16 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
             }
           }
 
+          // xterm handles mouse reporting and its negotiated encoding. WebKit
+          // suppresses the matching mouse events for touches in its scroll area.
+          if (e.pointerType === "touch" && term.modes.mouseTrackingMode !== "none" && screen) {
+            for (const type of ["mousedown", "mouseup"]) {
+              screen.dispatchEvent(new MouseEvent(type, {
+                bubbles: true, cancelable: true, button: 0, buttons: type === "mousedown" ? 1 : 0,
+                clientX: e.clientX, clientY: e.clientY,
+              }));
+            }
+          }
           term.focus();
         }}
       />
@@ -1153,6 +1202,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
             </button>
           </div>
           <ScrollableKeyStrip>
+            {children}
             <BackspaceKey erase={() => erase()} />
             <button
               {...keyTap(() => erase(true))}

@@ -167,6 +167,13 @@ impl Database {
         Ok(())
     }
 
+    pub fn update_workspace(&self, project: &Project) -> Result<(), String> {
+        let folders = serde_json::to_string(&project.folders).map_err(|e| e.to_string())?;
+        self.conn.execute("UPDATE projects SET name = ?1, path = ?2, folders = ?3 WHERE id = ?4",
+            params![project.name, project.path, folders, project.id]).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn remove_project(&self, id: &str) -> Result<(), String> {
         self.conn
             .execute("DELETE FROM projects WHERE id = ?1", params![id])

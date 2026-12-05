@@ -26,6 +26,7 @@ futures-util = "0.3"
 
 # The phone build is a remote for a desktop Orca: no git, PTYs or database of its own.
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+anstyle-parse = { version = "1", features = ["core"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"

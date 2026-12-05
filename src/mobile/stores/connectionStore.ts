@@ -78,7 +78,7 @@ interface ConnectionStore {
   requestStatus: () => void;
   ensureConnected: () => void;
   invoke: <T>(command: string, params?: Record<string, unknown>) => Promise<T>;
-  sendTerminalInput: (terminalId: string, data: string, size?: { cols: number; rows: number }, reply?: boolean) => void;
+  sendTerminalInput: (terminalId: string, data: string, size?: { cols: number; rows: number }, reply?: boolean, encoding?: "base64") => void;
   sendTerminalSize: (terminalId: string, cols: number, rows: number) => Promise<void>;
   attachTerminal: (terminalId: string, replay?: boolean) => void;
   detachTerminal: (terminalId: string) => void;
@@ -447,8 +447,8 @@ export const useConnectionStore = create<ConnectionStore>()(
       invoke: <T,>(command: string, params: Record<string, unknown> = {}) =>
         remote.invoke<T>(command, params),
 
-      sendTerminalInput: (terminalId, data, size, reply) => {
-        remote.send({ type: "terminal_input", terminalId, data, ...size, reply }).catch(() => {});
+      sendTerminalInput: (terminalId, data, size, reply, encoding) => {
+        remote.send({ type: "terminal_input", terminalId, data, ...size, reply, encoding }).catch(() => {});
       },
 
       sendTerminalSize: (terminalId, cols, rows) => remote.send({ type: "terminal_resize", terminalId, cols, rows }),
@@ -544,7 +544,7 @@ function handleMessage(message: RemoteMessage) {
       });
       // Tell the desktop to watch the restored project so git_files_changed events arrive right away.
       const current = get();
-      const watchKey = `${current.activePortalId}:${current.activeProject?.id ?? ""}`;
+      const watchKey = JSON.stringify([current.activePortalId, current.activeProject?.id, current.activeProject?.folders?.map((f) => f.path)]);
       if (current.activeProject && watchKey !== watchedProjectKey) {
         watchedProjectKey = watchKey;
         remote.send({ type: "select_project", projectId: current.activeProject.id }).catch(() => {});
@@ -586,17 +586,20 @@ function handleMessage(message: RemoteMessage) {
       const { cols, rows } = message;
       if (message.success && typeof cols === "number" && typeof rows === "number") {
         import("./terminalStore").then(({ useTerminalStore }) => {
-          useTerminalStore.getState().notifyAttached(terminalId, { cols, rows });
+          useTerminalStore.getState().notifyAttached(terminalId, {
+            cols, rows, alternateScreen: message.alternateScreen === true,
+            mouseModes: typeof message.mouseModes === "string" ? message.mouseModes : undefined,
+          });
         });
       }
       break;
     }
 
+    case "fs_files_changed":
     case "git_files_changed": {
       const project = get().activeProject;
       const repoPath = message.repoPath as string;
-      const paths = project ? [project.path, ...(project.folders ?? []).map((f) => f.path)] : [];
-      if (paths.includes(repoPath)) {
+      if (project?.path === repoPath) {
         import("./gitStore").then(({ useGitStore }) => {
           useGitStore.getState().refresh(repoPath, { quiet: true });
         });

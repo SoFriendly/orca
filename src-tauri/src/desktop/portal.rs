@@ -254,8 +254,9 @@ impl Portal {
 
     /// Start forwarding a terminal's output to one client (or to all paired
     /// clients), beginning with whatever it has printed so far.
-    pub fn watch_terminal(&self, terminal_id: &str, client_id: Option<u64>, buffer: Option<&Mutex<Vec<u8>>>) {
-        watch_terminal(&self.inner, terminal_id, client_id, buffer, true);
+    pub fn watch_terminal(&self, terminal_id: &str, client_id: Option<u64>, buffer: Option<&Mutex<super::ReplayBuffer>>) {
+        let locked = buffer.map(|b| b.lock());
+        watch_terminal(&self.inner, terminal_id, client_id, locked.as_ref().map(|b| b.bytes.as_slice()), true);
     }
 
     /// The linked devices that have a live connection right now.
@@ -284,13 +285,11 @@ fn watch_terminal(
     inner: &Inner,
     terminal_id: &str,
     client_id: Option<u64>,
-    buffer: Option<&Mutex<Vec<u8>>>,
+    buffer: Option<&[u8]>,
     replay: bool,
 ) {
     const REPLAY_CHUNK_BYTES: usize = 256 * 1024;
-    let buffered = buffer.map(|b| b.lock());
-    let replay_messages: Vec<String> = buffered
-        .as_ref()
+    let replay_messages: Vec<String> = buffer
         .filter(|data| replay && !data.is_empty())
         .map(|data| {
             data.chunks(REPLAY_CHUNK_BYTES)
@@ -561,7 +560,13 @@ fn handle_message(inner: &Arc<Inner>, state: &Arc<AppState>, client_id: u64, mes
                     terminal.mobile_controller = Some(client_id);
                 }
                 if msg_type == "terminal_input" {
-                    let _ = terminal.writer.write_all(str_field("data").as_bytes());
+                    let data = str_field("data");
+                    if message["encoding"] == "base64" {
+                        let Ok(bytes) = BASE64.decode(data) else { return };
+                        let _ = terminal.writer.write_all(&bytes);
+                    } else {
+                        let _ = terminal.writer.write_all(data.as_bytes());
+                    }
                     let _ = terminal.writer.flush();
                 }
             }
@@ -572,16 +577,21 @@ fn handle_message(inner: &Arc<Inner>, state: &Arc<AppState>, client_id: u64, mes
             let found = state.terminals.lock().get(&terminal_id).map(|t| (t.output_buffer.clone(), t.current_size));
             // A terminal the phone spawned itself is already streaming to it.
             let replay = message["replay"].as_bool().unwrap_or(true);
-            watch_terminal(inner, &terminal_id, Some(client_id), found.as_ref().map(|(b, _)| b.as_ref()), replay);
+            let locked = found.as_ref().map(|(buffer, _)| buffer.lock());
+            watch_terminal(inner, &terminal_id, Some(client_id), locked.as_ref().map(|b| b.bytes.as_slice()), replay);
             let mut reply = json!({
                 "type": "attach_terminal_response",
                 "id": new_id(),
                 "terminalId": terminal_id,
                 "success": found.is_some(),
             });
-            if let Some((_, (cols, rows))) = found {
+            if let Some((_, (cols, rows))) = &found {
                 reply["cols"] = json!(cols);
                 reply["rows"] = json!(rows);
+            }
+            if let Some(buffer) = locked.as_ref() {
+                reply["alternateScreen"] = json!(buffer.truncated && buffer.modes.alternate);
+                reply["mouseModes"] = json!(buffer.modes.mouse_sequence());
             }
             send(inner, client_id, reply);
         }

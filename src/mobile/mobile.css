@@ -476,3 +476,22 @@ html.orca-mobile.scanning body > *:not(.scanner-overlay) {
 @media (prefers-reduced-motion: reduce) {
   .m-dial { animation: none; }
 }
+
+.m-project-files button[aria-label], .m-project-files button[aria-haspopup] {
+  min-width: 44px;
+  min-height: 44px;
+}
+.m-project-files [data-radix-scroll-area-viewport] {
+  padding-bottom: var(--m-bottom-inset);
+}
+.m-project-files [data-radix-scroll-area-viewport] div[data-state][aria-haspopup],
+.m-project-files [data-radix-scroll-area-viewport] .cursor-grab,
+.m-project-files [data-radix-scroll-area-viewport] .cursor-pointer {
+  min-height: 44px;
+}
+.m-project-files input { font-size: 16px; }
+.m-project-files .cursor-grab > span { font-size: 14px; }
+.orca-mobile [data-slot="context-menu-content"] {
+  max-height: var(--radix-context-menu-content-available-height);
+  overflow-y: auto;
+}

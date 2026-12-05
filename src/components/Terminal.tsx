@@ -6,6 +6,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { ImageAddon } from "@xterm/addon-image";
 import { KittyUnicodeAddon } from "@/lib/kittyUnicodeAddon";
+import { watchTerminalPdf } from "@/lib/terminalPdf";
 import { parseFileUri } from "@/lib/fileLinks";
 import { invoke } from "@tauri-apps/api/core";
 import { DELETE_INPUT_LINE, isTerminalProbeReply } from "@/lib/terminalSessions";
@@ -116,6 +117,7 @@ const TERMINAL_THEMES: Record<string, ITheme> = {
 };
 
 export default function Terminal({ id, projectId, title, command = "", args, cwd, onTerminalReady, onCwdChange, visible = true, autoFocusOnWindowFocus = false, isAssistant }: TerminalProps) {
+  const [pdfPath, setPdfPath] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<XTerm | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -292,6 +294,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
         fastScrollSensitivity: 5, smoothScrollDuration: 0,
         // OSC 8 hyperlinks: handles both web URLs and `file://` links (including #L10-L20).
         linkHandler: {
+          allowNonHttpProtocols: true,
           activate: (e, uri) => {
             if (!(IS_MACOS ? e.metaKey : e.ctrlKey)) return;
             const file = parseFileUri(uri);
@@ -307,6 +310,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
               });
               return;
             }
+            if (!/^https?:\/\//i.test(uri)) return;
             openUrl(uri).catch((err) => {
               console.error("[Terminal] Failed to open URL:", uri, err);
               navigator.clipboard.writeText(uri).catch(() => {});
@@ -324,7 +328,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
               hoveredWebLinkRef.current = null;
             } else {
               hoveredFileLinkRef.current = null;
-              hoveredWebLinkRef.current = uri;
+              hoveredWebLinkRef.current = /^https?:\/\//i.test(uri) ? uri : null;
             }
           },
           leave: () => {
@@ -362,6 +366,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
       terminal.loadAddon(new ImageAddon()); // Sixel, iTerm2 inline images (OSC 1337), direct Kitty graphics
       terminal.loadAddon(new KittyUnicodeAddon()); // Kitty Unicode Placeholders (U=1 + U+10EEEE) for Claude & Antigravity
       terminal.open(container);
+      const pdfWatcher = watchTerminalPdf(terminal, setPdfPath);
       const linkProvider = new FilePathLinkProvider(terminal, cwd, 100, (msg) => toast.error(msg));
       linkProviderRef.current = linkProvider;
       terminal.registerLinkProvider(linkProvider);
@@ -588,6 +593,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
       cleanupRef.current = () => {
         if (fitTimer) clearTimeout(fitTimer);
         syncPtySizeRef.current = null;
+        pdfWatcher.dispose();
         dataDisposable.dispose(); resizeDisposable.dispose(); ro.disconnect();
         window.removeEventListener("resize", debouncedFit);
         document.fonts?.removeEventListener("loadingdone", debouncedFit);
@@ -647,7 +653,7 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
 
   return (
     <>
-      <div className="h-full w-full p-1" style={{ transform: "translateZ(0)" }}
+      <div className="relative h-full w-full p-1" style={{ transform: "translateZ(0)" }}
         onPointerDown={() => {
           syncPtySizeRef.current?.(true);
         }}
@@ -660,6 +666,13 @@ export default function Terminal({ id, projectId, title, command = "", args, cwd
           if (p && terminalId) { invoke("write_terminal", { id: terminalId, data: p + " " }); (window as any).__draggedFilePath = undefined; terminalRef.current?.focus(); }
         }}
         onDragOver={e => e.preventDefault()} onDragEnter={e => e.preventDefault()}>
+        {pdfPath && (
+          <button type="button" className="absolute right-3 top-10 z-10 rounded border bg-background px-3 py-2 text-sm shadow"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenFile({ path: pdfPath, fullPath: pdfPath });
+            }}>Open PDF</button>
+        )}
         <div ref={containerRef} className="h-full w-full" style={{ transform: "translateZ(0)" }} />
       </div>
 

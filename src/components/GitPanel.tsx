@@ -1,3 +1,4 @@
+import { openTerminalEditor } from "@/lib/openTerminalEditor";
 import { GithubIcon } from "@/components/icons/GithubIcon";
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -94,11 +95,21 @@ import { cn, formatTimestamp } from "@/lib/utils";
 import type { FileDiff, DiffHunk, ProjectFolder, WorktreeInfo, DiffPanelSelection, Stash, Tag, PullRequest } from "@/types";
 
 
+const desktopInvoke = invoke;
+
+export interface RemoteFileBrowser {
+  invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+  onFilesChanged: (handler: (path: string) => void) => () => void;
+  confirmDelete: (path: string) => Promise<boolean>;
+  copyPath: (path: string) => Promise<void>;
+}
+
 interface GitPanelProps {
+  remoteFiles?: RemoteFileBrowser;
   projectPath: string;
   isGitRepo: boolean;
   onRefresh: (path?: string) => void;
-  onInitRepo: () => Promise<void>;
+  onInitRepo?: () => Promise<void>;
   onOpenMarkdown?: (filePath: string, lineNumber?: number) => void;
   shellCwd?: string; // Current working directory from terminal (Issue #7)
   folders?: ProjectFolder[]; // All folders in the project (Issue #6)
@@ -410,7 +421,9 @@ function WorktreeView({ worktrees, repoPath, onRefresh, showCreateDialog, setSho
   );
 }
 
-export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo, onOpenMarkdown, shellCwd, folders, onAddFolder, onRemoveFolder, workspaceName, onRenameWorkspace, onSaveWorkspace, onShowDiff, activeDiffPath, activeDiffSource, activeDiffCommitId }: GitPanelProps) {
+export default function GitPanel({ remoteFiles, projectPath, isGitRepo, onRefresh, onInitRepo, onOpenMarkdown, shellCwd, folders, onAddFolder, onRemoveFolder, workspaceName, onRenameWorkspace, onSaveWorkspace, onShowDiff, activeDiffPath, activeDiffSource, activeDiffCommitId }: GitPanelProps) {
+  const invoke = remoteFiles?.invoke ?? desktopInvoke;
+  const canOpenHere = (path: string) => Boolean(remoteFiles) || isPreviewable(path);
   const { diffs, branches, loading, status, history, worktrees } = useGitStore();
   const { autoCommitMessage, aiApiKey, aiProviderType, aiModel, preferredEditor, showHiddenFiles, setShowHiddenFiles } = useSettingsStore();
   // Track the current root path for the file tree (can be changed by cd command)
@@ -438,7 +451,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
   const [filesToCommit, setFilesToCommit] = useState<Set<string>>(new Set());
   const [showDiscardSelectedDialog, setShowDiscardSelectedDialog] = useState(false);
   const [isDiscardingSelected, setIsDiscardingSelected] = useState(false);
-  const [viewMode, setViewMode] = useState<"changes" | "history" | "files" | "worktrees">("changes");
+  const [viewMode, setViewMode] = useState<"changes" | "history" | "files" | "worktrees">(remoteFiles ? "files" : "changes");
   // Expandable commit history state
   const [expandedCommits, setExpandedCommits] = useState<Set<string>>(new Set());
   const [commitDiffs, setCommitDiffs] = useState<Map<string, FileDiff[]>>(new Map());
@@ -681,6 +694,13 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
 
   // Watch for file system changes and auto-refresh file tree (Issue #8)
   useEffect(() => {
+    if (remoteFiles) {
+      return remoteFiles.onFilesChanged((path) => {
+        const folder = folders?.find((f) => f.path === path);
+        if (folder) loadFolderTree(folder.id, folder.path);
+        else if (path === fileTreeRoot) loadFileTree();
+      });
+    }
     // Multi-folder mode: watch all folders
     if (folders && folders.length > 0) {
       // Start watchers for all folders
@@ -743,7 +763,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
 
   // Refresh git data when active folder changes in multi-folder workspace
   useEffect(() => {
-    if (activeFolderId && folders && folders.length > 1) {
+    if (!remoteFiles && activeFolderId && folders && folders.length > 1) {
       onRefresh(gitRepoPath);
     }
   }, [activeFolderId]);
@@ -789,6 +809,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
       setFileTrees(prev => ({ ...prev, [folderId]: tree }));
     } catch (error) {
       console.error(`Failed to load file tree for ${folderPath}:`, error);
+      if (remoteFiles) toast.error(String(error));
     }
   };
 
@@ -961,14 +982,14 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     } else {
       // Open the file
       const absolutePath = `${match.basePath}/${match.path}`;
-      if (isPreviewable(match.path) && onOpenMarkdown) {
+      if (canOpenHere(match.path) && onOpenMarkdown) {
         onOpenMarkdown(absolutePath);
       }
     }
   };
 
   const handleContentMatchClick = (match: ContentMatch) => {
-    if (isPreviewable(match.path) && onOpenMarkdown) {
+    if (canOpenHere(match.path) && onOpenMarkdown) {
       onOpenMarkdown(match.absolutePath, match.lineNumber);
     }
   };
@@ -992,7 +1013,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
   const handleInitRepo = async () => {
     setIsInitializing(true);
     try {
-      await onInitRepo();
+      await onInitRepo?.();
     } finally {
       setIsInitializing(false);
     }
@@ -1001,7 +1022,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
   // Custom drag using mouse events (bypasses Tauri's drop interception)
   const handleFileDragStart = (e: React.MouseEvent, filePath: string, isDir = false, basePath?: string) => {
     // Only start drag on left mouse button
-    if (e.button !== 0) return;
+    if (remoteFiles || e.button !== 0) return;
 
     // Ignore if clicking on interactive elements
     const target = e.target as HTMLElement;
@@ -1054,15 +1075,18 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
 
   const handleCopyPath = (filePath: string, basePath?: string) => {
     const fullPath = `${basePath || projectPath}/${filePath}`;
+    if (remoteFiles) return remoteFiles.copyPath(fullPath);
     navigator.clipboard.writeText(fullPath);
     toast.success("Path copied to clipboard");
   };
 
   const handleDeleteFile = async (filePath: string, basePath?: string) => {
     try {
-      await invoke("delete_file", { path: `${basePath || projectPath}/${filePath}` });
+      const path = `${basePath || projectPath}/${filePath}`;
+      if (remoteFiles && !await remoteFiles.confirmDelete(path)) return;
+      await invoke("delete_file", { path });
       toast.success("File deleted");
-      loadFileTree();
+      refreshTreeForBasePath(basePath || projectPath);
       onRefresh();
     } catch (error) {
       toast.error("Failed to delete file");
@@ -1076,7 +1100,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
   };
 
   const handleFinishRename = async (oldPath: string, newName: string, basePath?: string) => {
-    if (!newName.trim() || newName === oldPath.split('/').pop()) {
+    if (!newName.trim() || /[/\\]/.test(newName) || [".", ".."].includes(newName) || newName === oldPath.split('/').pop()) {
       setRenamingFile(null);
       return;
     }
@@ -1092,7 +1116,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
       });
       toast.success("File renamed");
       setRenamingFile(null);
-      loadFileTree();
+      refreshTreeForBasePath(basePath || projectPath);
       onRefresh();
     } catch (error) {
       toast.error("Failed to rename file");
@@ -1112,7 +1136,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
   };
 
   const handleFinishCreateFile = async (dirPath: string, fileName: string, basePath?: string) => {
-    if (!fileName.trim()) {
+    if (!fileName.trim() || /[/\\]/.test(fileName) || [".", ".."].includes(fileName)) {
       setCreatingFileInDir(null);
       return;
     }
@@ -1121,11 +1145,11 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     const fullPath = dirPath ? `${effectivePath}/${dirPath}/${fileName}` : `${effectivePath}/${fileName}`;
 
     try {
-      await invoke("write_text_file", { path: fullPath, content: "" });
+      await invoke("create_empty_file", { path: fullPath });
       toast.success(`Created ${fileName}`);
       setCreatingFileInDir(null);
       setNewFileValue("");
-      loadFileTree();
+      refreshTreeForBasePath(basePath || projectPath);
       onRefresh();
     } catch (error) {
       toast.error("Failed to create file");
@@ -1146,7 +1170,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
   };
 
   const handleFinishCreateFolder = async (dirPath: string, folderName: string, basePath?: string) => {
-    if (!folderName.trim()) {
+    if (!folderName.trim() || /[/\\]/.test(folderName) || [".", ".."].includes(folderName)) {
       setCreatingFolderInDir(null);
       return;
     }
@@ -1159,7 +1183,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
       toast.success(`Created ${folderName}`);
       setCreatingFolderInDir(null);
       setNewFolderValue("");
-      loadFileTree();
+      refreshTreeForBasePath(basePath || projectPath);
       onRefresh();
     } catch (error) {
       toast.error("Failed to create folder");
@@ -1184,80 +1208,20 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     return 'Show in File Manager';
   };
 
-  const handleOpenInTerminalEditor = async (filePath: string, basePath?: string) => {
-    if (!preferredEditor) {
-      toast.error("No preferred editor set. Configure it in Settings.");
-      return;
-    }
+  const editorLabel = remoteFiles ? "Desktop Editor" : preferredEditor;
 
-    const effectivePath = basePath || projectPath;
-    const fullPath = `${effectivePath}/${filePath}`;
-    const fileName = filePath.split("/").pop() || filePath;
-    const title = `${preferredEditor} - ${fileName}`;
-
+  const openFileInEditorOrDefault = async (path: string, cwd: string) => {
     try {
-      const params = new URLSearchParams({
-        editor: preferredEditor,
-        file: fullPath,
-        cwd: effectivePath,
-        title,
-      });
-
-      const webview = new WebviewWindow(`editor-${Date.now()}`, {
-        url: `/terminal?${params.toString()}`,
-        title,
-        width: 900,
-        height: 600,
-        center: true,
-        titleBarStyle: "overlay",
-        hiddenTitle: true,
-        visible: true,
-      });
-
-      webview.once("tauri://error", (e) => {
-        console.error("Failed to create editor window:", e);
-        toast.error(`Failed to open ${preferredEditor}`);
-      });
+      if (remoteFiles) await invoke("open_in_desktop_editor", { path, cwd });
+      else if (preferredEditor) await openTerminalEditor(preferredEditor, path, cwd);
+      else await invoke("open_in_finder", { path });
     } catch (err) {
-      toast.error(`Failed to open ${preferredEditor}: ${err}`);
+      toast.error(`Failed to open file: ${err}`);
     }
   };
 
-  const openFileInEditorOrDefault = (absolutePath: string, basePath: string) => {
-    if (preferredEditor) {
-      const fileName = absolutePath.split("/").pop() || absolutePath;
-      const title = `${preferredEditor} - ${fileName}`;
-
-      try {
-        const params = new URLSearchParams({
-          editor: preferredEditor,
-          file: absolutePath,
-          cwd: basePath,
-          title,
-        });
-
-        const webview = new WebviewWindow(`editor-${Date.now()}`, {
-          url: `/terminal?${params.toString()}`,
-          title,
-          width: 900,
-          height: 600,
-          center: true,
-          titleBarStyle: "overlay",
-          hiddenTitle: true,
-          visible: true,
-        });
-
-        webview.once("tauri://error", (e) => {
-          console.error("Failed to create editor window:", e);
-          toast.error(`Failed to open ${preferredEditor}`);
-        });
-      } catch (err) {
-        toast.error(`Failed to open ${preferredEditor}: ${err}`);
-      }
-    } else {
-      invoke("open_in_finder", { path: absolutePath });
-    }
-  };
+  const handleOpenInTerminalEditor = (file: string, basePath = projectPath) =>
+    openFileInEditorOrDefault(`${basePath}/${file}`, basePath);
 
   const refreshTreeForBasePath = (basePath: string) => {
     if (folders && folders.length > 0) {
@@ -1298,8 +1262,11 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     }
   };
 
+  const selectTreeRoot = (path: string) => setActiveFolderId(folders?.find((f) => f.path === path)?.id ?? null);
+
   const handleRenameFromSearch = (filePath: string, name: string, basePath: string) => {
     handleCloseSearch();
+    selectTreeRoot(basePath);
     expandToPath(filePath, basePath);
     setRenamingFile(filePath);
     setRenameValue(name);
@@ -1307,6 +1274,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
 
   const handleDeleteFileAbsolute = async (absolutePath: string, basePath: string) => {
     try {
+      if (remoteFiles && !await remoteFiles.confirmDelete(absolutePath)) return;
       await invoke("delete_file", { path: absolutePath });
       toast.success("File deleted");
       refreshTreeForBasePath(basePath);
@@ -1318,6 +1286,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
   };
 
   const handleCopyPathAbsolute = (absolutePath: string) => {
+    if (remoteFiles) return remoteFiles.copyPath(absolutePath);
     navigator.clipboard.writeText(absolutePath);
     toast.success("Path copied to clipboard");
   };
@@ -2418,10 +2387,10 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
               <Copy className="mr-2 h-4 w-4" />
               Copy Path
             </ContextMenuItem>
-            {preferredEditor && (
+            {editorLabel && (
               <ContextMenuItem onClick={() => handleOpenInTerminalEditor(diff.path)}>
                 <SquareTerminal className="mr-2 h-4 w-4" />
-                Open in {preferredEditor}
+                Open in {editorLabel}
               </ContextMenuItem>
             )}
             <ContextMenuItem onClick={() => handleStartCreateFile("")}>
@@ -2568,6 +2537,21 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     );
   };
 
+  // A visible actions button opens the same context menu as a long press.
+  const fileActionsButton = (name: string) => remoteFiles && (
+    <button className="ml-auto flex shrink-0 items-center justify-center text-muted-foreground"
+      aria-label={`Actions for ${name}`} onClick={(event) => {
+        event.stopPropagation();
+        const button = event.currentTarget;
+        const rect = button.getBoundingClientRect();
+        button.parentElement?.dispatchEvent(new MouseEvent("contextmenu", {
+          bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom,
+        }));
+      }}>
+      <MoreHorizontal className="size-4" />
+    </button>
+  );
+
   // File tree recursive render function. Like FileItem, must be invoked as a
   // plain function so re-renders don't remount rows and close context menus.
   const FileTreeView = ({
@@ -2602,14 +2586,15 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                     )}
                     <Folder className="h-3.5 w-3.5 text-primary shrink-0" />
                     <span className="text-xs truncate">{node.name}</span>
+                    {fileActionsButton(node.name)}
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent>
-                  <ContextMenuItem onClick={() => handleStartCreateFile(node.path)}>
+                  <ContextMenuItem onClick={() => { selectTreeRoot(projectPath); handleStartCreateFile(node.path); }}>
                     <FilePlus className="mr-2 h-4 w-4" />
                     New File
                   </ContextMenuItem>
-                  <ContextMenuItem onClick={() => handleStartCreateFolder(node.path)}>
+                  <ContextMenuItem onClick={() => { selectTreeRoot(projectPath); handleStartCreateFolder(node.path); }}>
                     <FolderPlus className="mr-2 h-4 w-4" />
                     New Folder
                   </ContextMenuItem>
@@ -2631,7 +2616,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
               </ContextMenu>
               {expandedDirs.has(node.path) && (
                 <div className={cn(depth >= 0 && "ml-3 border-l border-border/50 pl-2")}>
-                  {creatingFileInDir === node.path && (
+                  {creatingFileInDir === node.path && (!activeFolder || activeFolder.path === projectPath) && (
                     <div className="flex items-center gap-1.5 py-1 px-1 pl-5">
                       <File className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                       <input
@@ -2650,7 +2635,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                       />
                     </div>
                   )}
-                  {creatingFolderInDir === node.path && (
+                  {creatingFolderInDir === node.path && (!activeFolder || activeFolder.path === projectPath) && (
                     <div className="flex items-center gap-1.5 py-1 px-1 pl-5">
                       <Folder className="h-3.5 w-3.5 text-primary shrink-0" />
                       <input
@@ -2684,15 +2669,16 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
               <ContextMenuTrigger asChild>
                 <div
                   className="flex items-center gap-1.5 py-1 px-1 pl-5 rounded-full hover:bg-muted/50 cursor-grab active:cursor-grabbing"
+                  onClick={remoteFiles && renamingFile !== node.path ? () => onOpenMarkdown?.(`${projectPath}/${node.path}`) : undefined}
                   onMouseDown={(e) => renamingFile !== node.path && handleFileDragStart(e, node.path, false, projectPath)}
                   onDoubleClick={() => {
-                    if (isPreviewable(node.path) && onOpenMarkdown) {
+                    if (!remoteFiles && canOpenHere(node.path) && onOpenMarkdown) {
                       onOpenMarkdown(`${projectPath}/${node.path}`);
                     }
                   }}
                 >
                   <File className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                  {renamingFile === node.path ? (
+                  {renamingFile === node.path && (!activeFolder || activeFolder.path === projectPath) ? (
                     <input
                       type="text"
                       defaultValue={renameValue}
@@ -2708,6 +2694,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                   ) : (
                     <span className="text-xs truncate">{node.name}</span>
                   )}
+                  {renamingFile !== node.path && fileActionsButton(node.name)}
                 </div>
               </ContextMenuTrigger>
               <ContextMenuContent>
@@ -2715,7 +2702,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                   <ExternalLink className="mr-2 h-4 w-4" />
                   Open
                 </ContextMenuItem>
-                {isPreviewable(node.path) && onOpenMarkdown && (
+                {canOpenHere(node.path) && onOpenMarkdown && (
                   <ContextMenuItem onClick={() => onOpenMarkdown(`${projectPath}/${node.path}`)}>
                     <FileIcon className="mr-2 h-4 w-4" />
                     Open Here
@@ -2725,10 +2712,10 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                   <FolderOpen className="mr-2 h-4 w-4" />
                   {getRevealLabel()}
                 </ContextMenuItem>
-                {preferredEditor && (
+                {editorLabel && (
                   <ContextMenuItem onClick={() => handleOpenInTerminalEditor(node.path, projectPath)}>
                     <SquareTerminal className="mr-2 h-4 w-4" />
-                    Open in {preferredEditor}
+                    Open in {editorLabel}
                   </ContextMenuItem>
                 )}
                 <ContextMenuSeparator />
@@ -2737,6 +2724,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                   Copy Path
                 </ContextMenuItem>
                 <ContextMenuItem onClick={() => {
+                  selectTreeRoot(projectPath);
                   const parentDir = node.path.includes('/') ? node.path.substring(0, node.path.lastIndexOf('/')) : '';
                   handleStartCreateFile(parentDir);
                 }}>
@@ -2744,13 +2732,14 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                   New File
                 </ContextMenuItem>
                 <ContextMenuItem onClick={() => {
+                  selectTreeRoot(projectPath);
                   const parentDir = node.path.includes('/') ? node.path.substring(0, node.path.lastIndexOf('/')) : '';
                   handleStartCreateFolder(parentDir);
                 }}>
                   <FolderPlus className="mr-2 h-4 w-4" />
                   New Folder
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => handleStartRename(node.path, node.name)}>
+                <ContextMenuItem onClick={() => { selectTreeRoot(projectPath); handleStartRename(node.path, node.name); }}>
                   <Pencil className="mr-2 h-4 w-4" />
                   Rename
                 </ContextMenuItem>
@@ -2902,6 +2891,9 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                     <RefreshCw className={cn("mr-2 h-4 w-4", isLoadingFiles && "animate-spin")} />
                     Refresh files
                   </DropdownMenuItem>
+                  {remoteFiles && <DropdownMenuItem onClick={() => setShowHiddenFiles(!showHiddenFiles)}>
+                    {showHiddenFiles ? "Hide Hidden Files" : "Show Hidden Files"}
+                  </DropdownMenuItem>}
                 </DropdownMenuContent>
               </DropdownMenu>
             </>
@@ -3020,7 +3012,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
         </div>
 
         {/* Panel tabs - right aligned */}
-        <div className="flex items-center gap-1">
+        {!remoteFiles && <div className="flex items-center gap-1">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -3080,7 +3072,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
             </TooltipTrigger>
             <TooltipContent>Files</TooltipContent>
           </Tooltip>
-        </div>
+        </div>}
       </div>
 
       {/* Scrollable content */}
@@ -3492,7 +3484,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                                       {fileExists && preferredEditor && (
                                         <ContextMenuItem onClick={() => handleOpenInTerminalEditor(diff.path)}>
                                           <SquareTerminal className="mr-2 h-4 w-4" />
-                                          Open in {preferredEditor}
+                                          Open in {editorLabel}
                                         </ContextMenuItem>
                                       )}
                                       {fileExists && <ContextMenuSeparator />}
@@ -3775,7 +3767,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                                   handleSearchResultClick(match);
                                 }}
                                 onDoubleClick={() => {
-                                  if (!match.isDir && isPreviewable(match.path) && onOpenMarkdown) {
+                                  if (!match.isDir && canOpenHere(match.path) && onOpenMarkdown) {
                                     onOpenMarkdown(`${match.basePath}/${match.path}`);
                                   }
                                 }}
@@ -3817,7 +3809,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                                   <ExternalLink className="mr-2 h-4 w-4" />
                                   Open
                                 </ContextMenuItem>
-                                {isPreviewable(match.path) && onOpenMarkdown && (
+                                {canOpenHere(match.path) && onOpenMarkdown && (
                                   <ContextMenuItem onClick={() => onOpenMarkdown(`${match.basePath}/${match.path}`)}>
                                     <FileIcon className="mr-2 h-4 w-4" />
                                     Open Here
@@ -3827,10 +3819,10 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                                   <FolderOpen className="mr-2 h-4 w-4" />
                                   {getRevealLabel()}
                                 </ContextMenuItem>
-                                {preferredEditor && (
+                                {editorLabel && (
                                   <ContextMenuItem onClick={() => openFileInEditorOrDefault(`${match.basePath}/${match.path}`, match.basePath)}>
                                     <SquareTerminal className="mr-2 h-4 w-4" />
-                                    Open in {preferredEditor}
+                                    Open in {editorLabel}
                                   </ContextMenuItem>
                                 )}
                                 <ContextMenuSeparator />
@@ -3884,7 +3876,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                                   handleContentMatchClick(match);
                                 }}
                                 onDoubleClick={() => {
-                                  if (isPreviewable(match.path) && onOpenMarkdown) {
+                                  if (canOpenHere(match.path) && onOpenMarkdown) {
                                     onOpenMarkdown(match.absolutePath, match.lineNumber);
                                   }
                                 }}
@@ -3905,7 +3897,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                                 <ExternalLink className="mr-2 h-4 w-4" />
                                 Open
                               </ContextMenuItem>
-                              {isPreviewable(match.path) && onOpenMarkdown && (
+                              {canOpenHere(match.path) && onOpenMarkdown && (
                                 <ContextMenuItem onClick={() => onOpenMarkdown(match.absolutePath, match.lineNumber)}>
                                   <FileIcon className="mr-2 h-4 w-4" />
                                   Open Here
@@ -3915,10 +3907,10 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                                 <FolderOpen className="mr-2 h-4 w-4" />
                                 {getRevealLabel()}
                               </ContextMenuItem>
-                              {preferredEditor && (
+                              {editorLabel && (
                                 <ContextMenuItem onClick={() => openFileInEditorOrDefault(match.absolutePath, getBasePathForContentMatch(match))}>
                                   <SquareTerminal className="mr-2 h-4 w-4" />
-                                  Open in {preferredEditor}
+                                  Open in {editorLabel}
                                 </ContextMenuItem>
                               )}
                               <ContextMenuSeparator />
@@ -3986,6 +3978,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                             )}
                             <Folder className="h-3.5 w-3.5 text-primary shrink-0" />
                             <span className="text-xs font-medium truncate">{folder.name}</span>
+                            {fileActionsButton(folder.name)}
                           </div>
                         </ContextMenuTrigger>
                         <ContextMenuContent>
@@ -3993,7 +3986,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
                             <FolderOpen className="mr-2 h-4 w-4" />
                             {getRevealLabel()}
                           </ContextMenuItem>
-                          <ContextMenuItem onClick={() => { navigator.clipboard.writeText(folder.path); toast.success("Path copied to clipboard"); }}>
+                          <ContextMenuItem onClick={() => handleCopyPathAbsolute(folder.path)}>
                             <Copy className="mr-2 h-4 w-4" />
                             Copy Path
                           </ContextMenuItem>
@@ -4311,7 +4304,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
       )}
 
       {/* Commit section - fixed at bottom (only show when git repo) */}
-      {isGitRepo ? (
+      {remoteFiles ? null : isGitRepo ? (
         <div className="border-t border-border p-4 space-y-3">
           {/* Subject line */}
           <div className="relative">

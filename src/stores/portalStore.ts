@@ -1,9 +1,10 @@
+import { openTerminalEditor } from "@/lib/openTerminalEditor";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import type { LinkedDevice } from "@/types";
+import type { LinkedDevice, Project } from "@/types";
 import { useSettingsStore } from "./settingsStore";
 
 // The Remote Portal lets Orca on a phone drive this desktop. Phones connect
@@ -204,7 +205,16 @@ async function handleCommand(message: Record<string, unknown>) {
   }
 
   try {
-    const result = await invoke(command, finalParams);
+    let result: unknown;
+    if (command === "open_in_desktop_editor") {
+      const { path, cwd } = finalParams;
+      if (typeof path !== "string" || typeof cwd !== "string") throw new Error("Missing file or folder");
+      const editor = useSettingsStore.getState().preferredEditor;
+      if (editor) await openTerminalEditor(editor, path, cwd);
+      else await invoke("open_file_in_editor", { path });
+    } else {
+      result = await invoke(command, finalParams);
+    }
     console.log("[Portal] Command succeeded:", command);
 
     // Register repos cloned/created from mobile as projects so they appear
@@ -273,6 +283,8 @@ async function handleCommand(message: Record<string, unknown>) {
   }
 }
 
+const portalFilePaths = new Set<string>();
+
 // Handle select_project messages from backend (needs frontend to open tab)
 async function handleSelectProject(message: Record<string, unknown>) {
   const { projectId } = message as { projectId: string };
@@ -285,6 +297,10 @@ async function handleSelectProject(message: Record<string, unknown>) {
     // Start watching its repositories so the phone hears about file changes
     // even if this window never shows the project.
     for (const path of [project.path, ...(project.folders ?? []).map((f) => f.path)]) {
+      if (getCurrentWindow().label === "main" && !portalFilePaths.has(path)) {
+        portalFilePaths.add(path);
+        invoke("watch_project_files", { projectPath: path }).catch(() => portalFilePaths.delete(path));
+      }
       invoke("watch_repo", { repoPath: path }).catch(() => {});
     }
 
@@ -302,6 +318,15 @@ async function handleSelectProject(message: Record<string, unknown>) {
 export function setupPortalEventListeners() {
   listen<{ isListening: boolean; connectedClients: number; connectedDeviceIds: string[] }>("portal-state-changed", (event) => {
     usePortalStore.getState().updateFromBackend(event.payload);
+    if (!event.payload.connectedClients) {
+      for (const projectPath of portalFilePaths) invoke("unwatch_project_files", { projectPath }).catch(() => {});
+      portalFilePaths.clear();
+    }
+  });
+
+  listen<Project>("workspace-updated", async ({ payload }) => {
+    const { useProjectStore } = await import("@/stores/projectStore");
+    useProjectStore.getState().updateProject(payload.id, payload);
   });
 
   listen<LinkedDevice[]>("portal-devices-updated", (event) => {
@@ -338,14 +363,11 @@ export function setupPortalEventListeners() {
 
 // Git file change forwarding - notify phones when git files change
 export function setupGitChangeForwarding() {
-  listen<string>("git-files-changed", (event) => {
-    const { connectedClients, sendMessage } = usePortalStore.getState();
-    if (connectedClients === 0) return;
-
-    sendMessage({
-      type: "git_files_changed",
-      id: crypto.randomUUID(),
-      repoPath: event.payload,
+  if (getCurrentWindow().label !== "main") return;
+  for (const [eventName, type] of [["git-files-changed", "git_files_changed"], ["fs-files-changed", "fs_files_changed"]]) {
+    listen<string>(eventName, ({ payload }) => {
+      const { connectedClients, sendMessage } = usePortalStore.getState();
+      if (connectedClients) sendMessage({ type, id: crypto.randomUUID(), repoPath: payload });
     });
-  });
+  }
 }

@@ -1,6 +1,6 @@
 // The Git tab: changed files and their diffs, commit, pull/push, branches,
 // history and stashes. Every command runs on the desktop.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Archive,
@@ -19,6 +19,8 @@ import {
   Undo2,
 } from "lucide-react";
 import type { Commit, FileDiff, Stash } from "@/types";
+import { isImageFilePath, resolveFilePath } from "@/lib/fileLinks";
+import { FileViewerSheet, InlineImageSheet, type MobileFileTarget } from "../components/FileViewerSheet";
 import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useGitStore } from "../stores/gitStore";
@@ -30,6 +32,8 @@ import { RefreshScroll } from "../components/RefreshScroll";
 import { nativeChrome, primaryHex } from "../native/chrome";
 import { nativeSheets, useNativeSheet } from "../native/sheets";
 import { DiffView, MONO_FONT } from "./git/DiffView";
+
+const ProjectFiles = lazy(() => import("./git/ProjectFiles"));
 
 /** At this width the file list and the open file's diff sit side by side. */
 const WIDE_QUERY = "(min-width: 700px)";
@@ -128,6 +132,46 @@ function Checkbox({ checked, kind, onToggle, label }: { checked: boolean; kind: 
   );
 }
 
+function GitImage({ projectPath, path, revision, diff, onOpen }: {
+  projectPath: string;
+  path: string;
+  revision?: string;
+  diff?: FileDiff;
+  onOpen?: () => void;
+}) {
+  const invoke = useConnectionStore((s) => s.invoke);
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  const [zoom, setZoom] = useState(false);
+  useEffect(() => {
+    let stale = false;
+    setError("");
+    const load = async () => {
+      if (revision) {
+        const base64 = await invoke<string>("get_old_file_content", { repoPath: projectPath, filePath: path, revision, maxBytes: 15 * 1024 * 1024 });
+        const ext = path.split(".").pop()?.toLowerCase() ?? "";
+        const mime = ({ jpg: "jpeg", svg: "svg+xml", ico: "x-icon" } as Record<string, string>)[ext] ?? ext;
+        return `data:image/${mime};base64,${base64}`;
+      }
+      const file = await invoke<{ mime: string; base64: string }>("read_file_base64", { path: resolveFilePath(path, projectPath) });
+      return `data:${file.mime};base64,${file.base64}`;
+    };
+    load().then((src) => { if (!stale) setUrl(src); })
+      .catch((err) => { if (!stale) setError(String(err)); });
+    return () => { stale = true; };
+  }, [invoke, projectPath, path, revision, diff]);
+  if (error) return <p role="alert" className="text-sm text-destructive">{error}</p>;
+  if (!url) return <Spinner className="mx-auto my-4 size-5" />;
+  return (
+    <>
+      <button aria-label={`Open ${baseName(path)}`} onClick={onOpen ?? (() => setZoom(true))} className="block w-full rounded-xl border border-border p-2">
+        <img src={url} alt={baseName(path)} className="mx-auto max-h-[60vh] max-w-full object-contain" onError={() => setError("This image could not be displayed.")} />
+      </button>
+      {zoom && <InlineImageSheet image={{ dataUrl: url, title: baseName(path) }} onClose={() => setZoom(false)} />}
+    </>
+  );
+}
+
 function FileRow({
   file,
   checked,
@@ -136,6 +180,7 @@ function FileRow({
   onToggle,
   onOpen,
   onMenu,
+  preview,
 }: {
   file: ChangedFile;
   checked: boolean;
@@ -144,6 +189,7 @@ function FileRow({
   onToggle: () => void;
   onOpen: () => void;
   onMenu: () => void;
+  preview: ReactNode;
 }) {
   const name = baseName(file.path);
   const dir = file.path.slice(0, file.path.length - name.length).replace(/\/$/, "");
@@ -176,7 +222,7 @@ function FileRow({
         </button>
         <IconButton icon={MoreHorizontal} label={`Actions for ${file.path}`} className="text-muted-foreground" onClick={onMenu} />
       </div>
-      {!wide && open && <DiffView diff={file.diff} className="mx-3 mb-3" />}
+      {!wide && open && <div className="mx-3 mb-3">{preview}</div>}
     </div>
   );
 }
@@ -352,7 +398,11 @@ function CommitSheet({
                   {file.status === "added" ? "A" : file.status === "deleted" ? "D" : file.status === "renamed" ? "R" : "M"}
                 </Badge>
               </button>
-              {open.has(file.path) && <DiffView diff={file} className="mx-3 mb-3" />}
+              {open.has(file.path) && (commit && isImageFilePath(file.path) ? (
+                <div className="mx-3 mb-3">
+                  <GitImage projectPath={projectPath} path={file.path} revision={file.status === "deleted" ? `${commit.id}^1` : commit.id} />
+                </div>
+              ) : <DiffView diff={file} className="mx-3 mb-3" />)}
             </div>
           ))}
         </div>
@@ -517,6 +567,9 @@ function Segment({ active, onClick, children }: { active: boolean; onClick: () =
 }
 
 function GitPanel({ projectPath }: { projectPath: string }) {
+  const project = useConnectionStore((s) => s.activeProject);
+  const [viewer, setViewer] = useState<MobileFileTarget | null>(null);
+  const viewFile = (path: string) => setViewer({ path: resolveFilePath(path, projectPath) });
   const gitStatus = useGitStore((s) => s.status);
   const diffs = useGitStore((s) => s.diffs);
   const history = useGitStore((s) => s.history);
@@ -527,7 +580,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
   const visible = useUiStore((s) => s.tab === "git");
   const wide = useMediaQuery(WIDE_QUERY);
 
-  const [tab, setTab] = useState<"changes" | "history">("changes");
+  const [tab, setTab] = useState<"changes" | "history" | "files">("changes");
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -738,6 +791,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
     fileMenuTarget
       ? [
           { id: "header", kind: "header", label: baseName(fileMenuTarget.path), detail: fileMenuTarget.path, sfSymbol: "doc.text" },
+          ...(fileMenuTarget.kind === "deleted" || fileMenuTarget.path.endsWith("/") ? [] : [{ id: "open", label: "Open Here", sfSymbol: "doc" }]),
           { id: "copy", label: "Copy Path", sfSymbol: "doc.on.doc" },
           { id: "discard", label: "Discard Changes", sfSymbol: "trash", destructive: true },
         ]
@@ -748,7 +802,8 @@ function GitPanel({ projectPath }: { projectPath: string }) {
         const target = fileMenuTarget;
         setFileMenuTarget(null);
         if (!target) return;
-        if (rowId === "copy") copyText(target.path);
+        if (rowId === "open") viewFile(target.path);
+        else if (rowId === "copy") copyText(target.path);
         else if (rowId === "discard") handleDiscard([target]);
       },
     },
@@ -762,6 +817,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
       return;
     }
     showAlert(file.path, undefined, [
+      ...(file.kind === "deleted" || file.path.endsWith("/") ? [] : [{ text: "Open Here", onPress: () => viewFile(file.path) }]),
       { text: "Copy Path", onPress: () => copyText(file.path) },
       { text: "Discard", style: "destructive", onPress: () => handleDiscard([file]) },
       { text: "Cancel", style: "cancel" },
@@ -812,6 +868,10 @@ function GitPanel({ projectPath }: { projectPath: string }) {
   /* ---- pieces ---- */
 
   const allSelected = selected.length === files.length;
+  const renderDiff = (file: ChangedFile) => isImageFilePath(file.path)
+    ? <GitImage key={file.path} projectPath={projectPath} path={file.path} revision={file.kind === "deleted" ? "HEAD" : undefined}
+        diff={file.diff} onOpen={file.kind === "deleted" ? undefined : () => viewFile(file.path)} />
+    : <DiffView key={file.path} diff={file.diff} />;
   const changes = hasChanges ? (
     <section>
       <div className="mb-1 flex flex-wrap items-center gap-x-3">
@@ -843,6 +903,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
             open={wide ? file.path === activeFile?.path : expanded.has(file.path)}
             onToggle={() => toggleSelected(file.path)}
             onOpen={() => openFile(file.path)}
+            preview={renderDiff(file)}
             onMenu={() => showFileMenu(file)}
           />
         ))}
@@ -933,6 +994,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
               </span>
             )}
           </Segment>
+          <Segment active={tab === "files"} onClick={() => setTab("files")}>Files</Segment>
           <Segment active={tab === "history"} onClick={() => setTab("history")}>History</Segment>
         </div>
         {nativeChrome ? (
@@ -993,8 +1055,13 @@ function GitPanel({ projectPath }: { projectPath: string }) {
   return (
     <>
       {toolbar}
-      {errorBanner}
-      {sideBySide ? (
+      <FileViewerSheet file={viewer} onClose={() => setViewer(null)} />
+      {tab !== "files" && errorBanner}
+      {tab === "files" && project ? (
+        <Suspense fallback={<Spinner className="m-auto size-5" />}>
+          <ProjectFiles project={project} onOpen={setViewer} onRefresh={() => refresh(projectPath, { quiet: true })} />
+        </Suspense>
+      ) : sideBySide ? (
         <div className="flex min-h-0 flex-1 border-t border-border">
           <div className="flex min-h-0 flex-col border-r border-border" style={{ flex: "none", width: "min(24rem, 42%)" }}>
             <RefreshScroll onRefresh={() => refresh(projectPath, { quiet: true })} style={{ paddingBottom: 0 }}>
@@ -1020,7 +1087,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
                     {activeFile.path}
                   </span>
                 </div>
-                <DiffView key={activeFile.path} diff={activeFile.diff} />
+                {renderDiff(activeFile)}
               </div>
             )}
           </div>
@@ -1056,7 +1123,7 @@ export default function GitScreen() {
   return (
     <>
       <ProjectBar />
-      {ready ? <GitPanel key={project.path} projectPath={project.path} /> : <ProjectGate what="Git" />}
+      {ready ? <GitPanel key={project.id + project.path} projectPath={project.path} /> : <ProjectGate what="Git" />}
     </>
   );
 }

@@ -235,13 +235,16 @@ pub struct ContentSearchResult {
     pub truncated: bool,
 }
 
+mod replay_modes;
+use replay_modes::ReplayBuffer;
+
 // Terminal state management
 pub struct TerminalState {
     pub master: Box<dyn portable_pty::MasterPty + Send>,
     pub writer: Box<dyn Write + Send>,
     pub info: TerminalInfo,
     pub started: std::time::Instant,
-    pub output_buffer: Arc<Mutex<Vec<u8>>>,  // Buffer for recent output (for mobile attach)
+    output_buffer: Arc<Mutex<ReplayBuffer>>,  // Buffer for recent output (for mobile attach)
     pub child_pid: Option<u32>,  // PID of the child shell process for explicit cleanup
     mobile_controller: Option<u64>,
     pub current_size: (u16, u16),  // Actual PTY (cols, rows)
@@ -274,6 +277,7 @@ struct GitWatcher {
 
 // File system watcher state - watches project files for changes
 struct FileWatcher {
+    users: usize,
     _debouncer: notify_debouncer_mini::Debouncer<notify::RecommendedWatcher>,
     _stop_tx: std::sync::mpsc::Sender<()>,
 }
@@ -749,7 +753,7 @@ fn spawn_terminal(
     let state_for_read = state.inner().clone();
 
     // Create output buffer for mobile attach replay
-    let output_buffer: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::with_capacity(MAX_OUTPUT_BUFFER_SIZE)));
+    let output_buffer = Arc::new(Mutex::new(ReplayBuffer::default()));
     let output_buffer_clone = output_buffer.clone();
 
     // Spawn thread to read terminal output
@@ -776,11 +780,7 @@ fn spawn_terminal(
                     let forward = *state_for_read.portal_enabled.lock();
                     let portal = state_for_read.portal.lock();
                     let mut buf = output_buffer_clone.lock();
-                    buf.extend_from_slice(&processed);
-                    if buf.len() > MAX_OUTPUT_BUFFER_SIZE {
-                        let excess = buf.len() - MAX_OUTPUT_BUFFER_SIZE;
-                        buf.drain(0..excess);
-                    }
+                    buf.append(&processed);
                     if let Some(portal) = portal.as_ref().filter(|_| forward) {
                         portal::forward_terminal_output(portal, &terminal_id, &processed);
                     }
@@ -1026,7 +1026,7 @@ fn replay_terminal(id: String, window: tauri::Window, state: tauri::State<Arc<Ap
     let terminal = terminals.get(&id).ok_or("Terminal exited")?;
     let buf = terminal.output_buffer.lock();
     window.emit_to(window.label(), &format!("terminal-output-{}", id), serde_json::json!({
-        "replay": BASE64.encode(&buf[..])
+        "replay": BASE64.encode(&buf.bytes)
     })).map_err(|e| e.to_string())
 }
 
@@ -1042,7 +1042,7 @@ fn get_terminal_buffer(id: String, state: tauri::State<Arc<AppState>>) -> Result
     if let Some(terminal) = terminals.get(&id) {
         let buf = terminal.output_buffer.lock();
         // Return base64-encoded buffer content
-        Ok(BASE64.encode(&buf[..]))
+        Ok(BASE64.encode(&buf.bytes))
     } else {
         Err(format!("Terminal not found: {}", id))
     }
@@ -1629,8 +1629,8 @@ async fn stage_lines(repo_path: String, file_path: String, line_ranges: Vec<(u32
 
 // Image diff
 #[tauri::command]
-fn get_old_file_content(repo_path: String, file_path: String) -> Result<String, String> {
-    let bytes = GitService::get_old_file_content(&repo_path, &file_path)?;
+fn get_old_file_content(repo_path: String, file_path: String, revision: Option<String>, max_bytes: Option<usize>) -> Result<String, String> {
+    let bytes = GitService::get_file_at_revision(&repo_path, &file_path, revision.as_deref().unwrap_or("HEAD"), max_bytes)?;
     Ok(BASE64.encode(&bytes))
 }
 
@@ -1965,12 +1965,10 @@ fn watch_project_files(
     use std::path::Path;
     use std::sync::mpsc;
 
-    // Check if already watching this project
-    {
-        let watchers = state.file_watchers.lock();
-        if watchers.contains_key(&project_path) {
-            return Ok(()); // Already watching
-        }
+    let mut watchers = state.file_watchers.lock();
+    if let Some(watcher) = watchers.get_mut(&project_path) {
+        watcher.users += 1;
+        return Ok(());
     }
 
     let project_dir = Path::new(&project_path);
@@ -2053,10 +2051,11 @@ fn watch_project_files(
 
     // Store the watcher
     let file_watcher = FileWatcher {
+        users: 1,
         _debouncer: debouncer,
         _stop_tx: stop_tx,
     };
-    state.file_watchers.lock().insert(project_path, file_watcher);
+    watchers.insert(project_path, file_watcher);
 
     Ok(())
 }
@@ -2066,7 +2065,13 @@ fn unwatch_project_files(
     project_path: String,
     state: tauri::State<Arc<AppState>>,
 ) -> Result<(), String> {
-    state.file_watchers.lock().remove(&project_path);
+    let mut watchers = state.file_watchers.lock();
+    if let Some(watcher) = watchers.get_mut(&project_path) {
+        watcher.users -= 1;
+        if watcher.users == 0 {
+            watchers.remove(&project_path);
+        }
+    }
     Ok(())
 }
 
@@ -2075,6 +2080,33 @@ fn unwatch_project_files(
 fn add_project(project: Project, state: tauri::State<Arc<AppState>>) -> Result<(), String> {
     let db = state.database.lock();
     db.add_project(&project)
+}
+
+#[tauri::command]
+fn update_workspace(id: String, name: Option<String>, add_folder: Option<ProjectFolder>, remove_folder: Option<String>,
+    state: tauri::State<Arc<AppState>>, app: tauri::AppHandle) -> Result<(), String> {
+    let db = state.database.lock();
+    let mut project = db.get_project(&id)?.ok_or("Workspace no longer exists")?;
+    if let Some(name) = name {
+        project.name = name;
+    }
+    let folders = project.folders.get_or_insert_with(Vec::new);
+    if folders.is_empty() {
+        folders.push(ProjectFolder { id: id.clone(), name: project.name.clone(), path: project.path.clone() });
+    }
+    if let Some(folder) = add_folder {
+        if !std::path::Path::new(&folder.path).is_dir() { return Err("Folder does not exist".into()); }
+        if folders.iter().any(|f| f.path == folder.path) { return Err("Folder already in workspace".into()); }
+        folders.push(folder);
+    }
+    if let Some(remove) = remove_folder {
+        folders.retain(|f| f.id != remove);
+        project.path = folders.first().ok_or("A workspace needs at least one folder")?.path.clone();
+    }
+    db.update_workspace(&project)?;
+    drop(db);
+    let _ = app.emit("workspace-updated", &project);
+    Ok(())
 }
 
 #[tauri::command]
@@ -2170,13 +2202,26 @@ fn expand_tilde(path: &str) -> String {
 }
 
 #[tauri::command]
-fn open_file_in_editor(path: String, line: Option<u32>, column: Option<u32>) -> Result<(), String> {
+fn open_file_in_editor(
+    app: tauri::AppHandle,
+    path: String,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> Result<(), String> {
     use std::path::Path;
 
     let path = expand_tilde(&path);
     let file_path = Path::new(&path);
     if !file_path.exists() {
         return Err(format!("File not found: {}", path));
+    }
+
+    if file_path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
+        use tauri_plugin_opener::OpenerExt;
+        let absolute = file_path.canonicalize().map_err(|e| e.to_string())?;
+        return app.opener()
+            .open_path(absolute.to_string_lossy(), None::<&str>)
+            .map_err(|e| e.to_string());
     }
 
     let line_num = line.unwrap_or(1);
@@ -3787,6 +3832,11 @@ fn read_file_base64(path: String) -> Result<Base64File, String> {
 }
 
 #[tauri::command]
+fn create_empty_file(path: String) -> Result<(), String> {
+    std::fs::File::create_new(path).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn write_text_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, &content)
         .map_err(|e| format!("Failed to write file: {}", e))
@@ -3800,9 +3850,13 @@ fn create_directory(path: String) -> Result<(), String> {
 
 // Project file commands for .orca files (Issue #6)
 #[tauri::command]
-fn save_project_file(path: String, data: ProjectFileData) -> Result<(), String> {
+fn save_project_file(path: String, data: ProjectFileData, create_new: Option<bool>) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&data)
         .map_err(|e| format!("Failed to serialize project: {}", e))?;
+    if create_new == Some(true) {
+        return std::fs::File::create_new(&path).and_then(|mut file| file.write_all(json.as_bytes()))
+            .map_err(|e| format!("Failed to save project: {e}"));
+    }
     std::fs::write(&path, &json)
         .map_err(|e| format!("Failed to write project file: {}", e))
 }
@@ -4614,6 +4668,7 @@ pub fn run() {
             github_parse_remote_url,
             // Project
             add_project,
+            update_workspace,
             remove_project,
             get_project,
             get_all_projects,
@@ -4634,6 +4689,7 @@ pub fn run() {
             save_clipboard_image,
             read_text_file,
             read_file_base64,
+            create_empty_file,
             write_text_file,
             create_directory,
             watch_project_files,

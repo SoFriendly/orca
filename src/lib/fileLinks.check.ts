@@ -1,5 +1,6 @@
 // Self-check: npx tsx src/lib/fileLinks.check.ts
 import assert from "node:assert/strict";
+import { pdfFromFileError } from "./terminalPdf.ts";
 import { findFileLinksInLine, parseFileUri, resolveFilePath, isImageFilePath } from "./fileLinks.ts";
 import { diacriticToIndex, parsePlaceholderChars, parseKittyParams } from "./kittyUnicodeAddon.ts";
 
@@ -57,4 +58,15 @@ assert.deepEqual(parseKittyParams("a=p,U=1,i=42,p=3,c=50,r=20,q=2"), {
   quiet: 2,
 });
 
-console.log("fileLinks & kittyUnicodeAddon ok");
+
+const errorRows = [
+  " Could not open file", "", " lift-line-FIRST-SOUNDINGS-", " lowink-booklet-letter.pdf",
+  " in /Volumes/EXT/GitHub/hypnotic-engine/", " games/lift-line/dist/issue/", "",
+  " Not a UTF-8 text file: invalid utf-8", " sequence",
+];
+assert.equal(pdfFromFileError(errorRows),
+  "/Volumes/EXT/GitHub/hypnotic-engine/games/lift-line/dist/issue/lift-line-FIRST-SOUNDINGS-lowink-booklet-letter.pdf");
+assert.equal(pdfFromFileError(errorRows.slice(1)), null);
+assert.equal(pdfFromFileError(errorRows.slice(0, -2)), null);
+
+console.log("file links, terminal PDF paths, and Kitty Unicode checks passed");

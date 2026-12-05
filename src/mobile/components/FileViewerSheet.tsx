@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../stores/connectionStore";
 import { haptics, writeClipboard } from "../lib/platform";
 import { MButton, Sheet } from "./ui";
+
+const PdfPreview = lazy(() => import("./PdfPreview"));
 
 export interface MobileFileTarget {
   path: string;
@@ -72,6 +74,7 @@ export function FileViewerSheet({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(null);
+  const [pdfData, setPdfData] = useState<string | null>(null);
   const [imageData, setImageData] = useState<{ url: string; size: number } | null>(null);
   const [mdMode, setMdMode] = useState<"rendered" | "raw">("rendered");
   const [zoomed, setZoomed] = useState(false);
@@ -87,20 +90,27 @@ export function FileViewerSheet({
 
   useEffect(() => {
     if (!file) return;
+    if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
     let cancelled = false;
     setLoading(true);
     setError(null);
     setText(null);
     setImageData(null);
+    setPdfData(null);
     setZoomed(false);
     setOpenedDesktop(false);
     setMdMode(file.line ? "raw" : "rendered");
 
     const load = async () => {
       try {
-        if (isImageFilePath(file.path)) {
+        const pdf = /\.pdf$/i.test(file.path);
+        if (pdf || isImageFilePath(file.path)) {
           const res = await invoke<Base64FileResult>("read_file_base64", { path: file.path });
           if (cancelled) return;
+          if (pdf) {
+            setPdfData(res.base64);
+            return;
+          }
           setImageData({
             url: `data:${res.mime};base64,${res.base64}`,
             size: res.size,
@@ -171,11 +181,15 @@ export function FileViewerSheet({
     setOpeningDesktop(true);
     haptics.selection();
     try {
-      await invoke("open_file_in_editor", {
-        path: file.path,
-        line: file.line ?? null,
-        column: file.column ?? null,
-      });
+      if (/\.pdf$/i.test(file.path) || isImageFilePath(file.path)) {
+        await invoke("open_in_finder", { path: file.path });
+      } else {
+        await invoke("open_file_in_editor", {
+          path: file.path,
+          line: file.line ?? null,
+          column: file.column ?? null,
+        });
+      }
       setOpenedDesktop(true);
       setTimeout(() => setOpenedDesktop(false), 1800);
     } catch (err) {
@@ -306,6 +320,10 @@ export function FileViewerSheet({
                   {error}
                 </div>
               </div>
+            ) : pdfData ? (
+              <Suspense fallback={<p className="p-4">Loading PDF…</p>}>
+                <PdfPreview base64={pdfData} />
+              </Suspense>
             ) : imageData ? (
               <div
                 className={cn(
@@ -413,7 +431,7 @@ export function InlineImageSheet({
           >
             <img
               src={image.dataUrl}
-              alt="Terminal inline image"
+              alt={image.title || "Terminal inline image"}
               className={cn(
                 "rounded-xl border border-border/50 bg-black/20 shadow-sm",
                 zoomed ? "max-w-none" : "max-h-[75vh] max-w-full object-contain",

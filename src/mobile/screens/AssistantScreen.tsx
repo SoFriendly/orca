@@ -362,9 +362,6 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
     );
   }
 
-  const toolButton =
-    "m-pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-primary";
-
   return (
     <>
       <ProjectBar />
@@ -420,47 +417,6 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
             })}
           </ScrollableTabStrip>
 
-          {activeTab && (
-            <>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleImagePicked}
-              />
-              <button type="button" {...keyTap(() => send("\r"))} aria-label="Enter" className={toolButton}>
-                <CornerDownLeft className="size-[18px]" />
-              </button>
-              <button
-                type="button"
-                disabled={sendingImage}
-                onClick={() => {
-                  haptics.selection();
-                  fileInputRef.current?.click();
-                }}
-                aria-label="Send image"
-                className={cn(toolButton, sendingImage && "opacity-60")}
-              >
-                {sendingImage ? (
-                  <Loader2 className="size-[18px] animate-spin" />
-                ) : (
-                  <ImagePlus className="size-[18px]" />
-                )}
-              </button>
-              <button
-                type="button"
-                {...keyTap(() => terminalRef.current?.openCopySheet())}
-                aria-label="Select and copy text"
-                className={toolButton}
-              >
-                <TextSelect className="size-[18px]" />
-              </button>
-              <button type="button" {...keyTap(paste)} aria-label="Paste" className={toolButton}>
-                <ClipboardPaste className="size-[18px]" />
-              </button>
-            </>
-          )}
           <IconButton icon={Plus} label="Launch assistant" {...keyTap(() => setShowLauncher(true))} />
         </div>
       )}
@@ -494,7 +450,45 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
               terminalId={activeTerminalId}
               className="min-h-0 flex-1"
               keyBar
-            />
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleImagePicked}
+              />
+              <button type="button" {...keyTap(() => send("\r"))} aria-label="Enter" className="m-capsule-key">
+                <CornerDownLeft className="size-[18px]" />
+              </button>
+              <button
+                type="button"
+                disabled={sendingImage}
+                onClick={() => {
+                  haptics.selection();
+                  fileInputRef.current?.click();
+                }}
+                aria-label="Send image"
+                className={cn("m-capsule-key", sendingImage && "opacity-60")}
+              >
+                {sendingImage ? (
+                  <Loader2 className="size-[18px] animate-spin" />
+                ) : (
+                  <ImagePlus className="size-[18px]" />
+                )}
+              </button>
+              <button
+                type="button"
+                {...keyTap(() => terminalRef.current?.openCopySheet())}
+                aria-label="Select and copy text"
+                className="m-capsule-key"
+              >
+                <TextSelect className="size-[18px]" />
+              </button>
+              <button type="button" {...keyTap(paste)} aria-label="Paste" className="m-capsule-key">
+                <ClipboardPaste className="size-[18px]" />
+              </button>
+            </RemoteXterm>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center">
               <Loader2 className="size-7 animate-spin text-primary" />

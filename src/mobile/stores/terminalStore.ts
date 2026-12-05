@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { useConnectionStore } from "./connectionStore";
 
 type OutputListener = (chunk: Uint8Array) => void;
-export type AttachInfo = { cols: number; rows: number };
+export type AttachInfo = { cols: number; rows: number; alternateScreen?: boolean; mouseModes?: string };
 type AttachListener = (info: AttachInfo) => void;
 
 // Raw output lives outside React state: it arrives many times a second and
@@ -18,7 +18,7 @@ interface TerminalStore {
   spawnTerminal: (cwd: string, command?: string, type?: "shell" | "assistant", title?: string) => Promise<string>;
   killTerminal: (terminalId: string) => Promise<void>;
   renameTerminal: (terminalId: string, title: string) => Promise<void>;
-  sendInput: (terminalId: string, data: string, reply?: boolean) => void;
+  sendInput: (terminalId: string, data: string, reply?: boolean, encoding?: "base64") => void;
   appendOutput: (terminalId: string, data: Uint8Array) => void;
   /** Everything buffered so far, for a view that is just mounting. */
   getOutput: (terminalId: string) => Uint8Array[];
@@ -80,8 +80,8 @@ export const useTerminalStore = create<TerminalStore>(() => ({
     requestStatus();
   },
 
-  sendInput: (terminalId, data, reply) => {
-    useConnectionStore.getState().sendTerminalInput(terminalId, data, sizes.get(terminalId), reply);
+  sendInput: (terminalId, data, reply, encoding) => {
+    useConnectionStore.getState().sendTerminalInput(terminalId, data, sizes.get(terminalId), reply, encoding);
   },
 
   appendOutput: (terminalId, data) => {

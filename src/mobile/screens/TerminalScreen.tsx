@@ -447,8 +447,18 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                 </>
               )}
             </div>
-            {currentTerminal && (
-              <>
+            <IconButton icon={Plus} label="New Shell" className="md:hidden" disabled={spawning} onClick={handleNewTerminal} />
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col">
+            {currentId && (
+              <RemoteXterm
+                key={currentId}
+                ref={terminalRef}
+                terminalId={currentId}
+                className="min-h-0 flex-1"
+                keyBar
+              >
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -473,20 +483,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                   {...keyTap(() => terminalRef.current?.openCopySheet())}
                 />
                 <IconButton icon={Eraser} label="Clear" className="text-muted-foreground" {...keyTap(handleClear)} />
-              </>
-            )}
-            <IconButton icon={Plus} label="New Shell" className="md:hidden" disabled={spawning} onClick={handleNewTerminal} />
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col">
-            {currentId && (
-              <RemoteXterm
-                key={currentId}
-                ref={terminalRef}
-                terminalId={currentId}
-                className="min-h-0 flex-1"
-                keyBar
-              />
+              </RemoteXterm>
             )}
             {shellTerminals.length === 0 &&
               (spawning ? (

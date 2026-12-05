@@ -214,7 +214,7 @@ export const useSettingsStore = create<SettingsState>()(
           state.aiModel = undefined;
         }
         // Apply saved theme on load
-        if (state?.theme) {
+        if (state?.theme && !document.documentElement.classList.contains("orca-mobile")) {
           applyTheme(state.theme, state.customTheme);
         }
       },
