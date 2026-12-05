@@ -154,7 +154,7 @@ function FileRow({
           checked={checked}
           kind={file.kind}
           onToggle={onToggle}
-          label={`Include ${file.path} in the commit`}
+          label={`Select ${file.path}`}
         />
         <button
           className="m-pressable flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
@@ -523,7 +523,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
   const stashes = useGitStore((s) => s.stashes);
   const loading = useGitStore((s) => s.loading);
   const error = useGitStore((s) => s.error);
-  const { refresh, commit, discardFile, pull, push, stashSave, generateCommitMessage } = useGitStore.getState();
+  const { refresh, commit, discardFiles, pull, push, stashSave, generateCommitMessage } = useGitStore.getState();
   const visible = useUiStore((s) => s.tab === "git");
   const wide = useMediaQuery(WIDE_QUERY);
 
@@ -531,7 +531,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
   const [generating, setGenerating] = useState(false);
-  const [busy, setBusy] = useState<"refresh" | "commit" | "pull" | "push" | "stash" | null>(null);
+  const [busy, setBusy] = useState<"refresh" | "commit" | "discard" | "pull" | "push" | "stash" | null>(null);
   // Files left out of the commit. Everything else is in, including files that
   // show up later, so a background refresh never undoes a choice.
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
@@ -710,24 +710,26 @@ function GitPanel({ projectPath }: { projectPath: string }) {
       ]
     );
 
-  const handleDiscard = (file: ChangedFile) =>
-    showAlert(
-      "Discard Changes",
-      file.kind === "added"
-        ? `Are you sure you want to discard ${file.path}? The file will be deleted.`
-        : `Are you sure you want to discard changes to ${file.path}?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Discard",
-          style: "destructive",
-          onPress: async () => {
-            await discardFile(projectPath, file.path);
-            haptics.notify("warning");
-          },
-        },
-      ]
-    );
+  const handleDiscard = async (targets: ChangedFile[]) => {
+    if (busy || loading || !targets.length) return;
+    const paths = targets.map((file) => file.path);
+    const portal = useConnectionStore.getState().activePortalId;
+    const title = paths.length === 1 ? "Discard changes to this file?" : `Discard changes to ${paths.length} files?`;
+    const warning = paths.some((p) => p.endsWith("/"))
+      ? "New files and the contents of selected new folders will be deleted."
+      : "New files will be deleted.";
+    const ok = await confirm(title, `${warning} This cannot be undone.\n\n${paths.join("\n")}`, "Discard", true);
+    const connection = useConnectionStore.getState();
+    if (!ok || connection.activePortalId !== portal || connection.activeProject?.path !== projectPath) return;
+    await during("discard", async () => {
+      try {
+        await discardFiles(projectPath, paths);
+        haptics.notify("success");
+      } catch (err) {
+        showAlert("Discard Failed", errorText(err, "Failed to discard changes"));
+      }
+    });
+  };
 
   const useNativeFileSheet = nativeSheets();
   useNativeSheet(
@@ -747,7 +749,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
         setFileMenuTarget(null);
         if (!target) return;
         if (rowId === "copy") copyText(target.path);
-        else if (rowId === "discard") handleDiscard(target);
+        else if (rowId === "discard") handleDiscard([target]);
       },
     },
     primaryHex()
@@ -761,7 +763,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
     }
     showAlert(file.path, undefined, [
       { text: "Copy Path", onPress: () => copyText(file.path) },
-      { text: "Discard", style: "destructive", onPress: () => handleDiscard(file) },
+      { text: "Discard", style: "destructive", onPress: () => handleDiscard([file]) },
       { text: "Cancel", style: "cancel" },
     ]);
   };
@@ -812,8 +814,8 @@ function GitPanel({ projectPath }: { projectPath: string }) {
   const allSelected = selected.length === files.length;
   const changes = hasChanges ? (
     <section>
-      <div className="mb-1 flex items-center justify-between">
-        <SectionLabel>Changes ({files.length})</SectionLabel>
+      <div className="mb-1 flex flex-wrap items-center gap-x-3">
+        <SectionLabel className="mr-auto">Changes ({files.length})</SectionLabel>
         <button
           className="m-pressable -my-2 flex h-11 items-center px-1 text-xs font-medium text-primary"
           onClick={() => {
@@ -822,6 +824,13 @@ function GitPanel({ projectPath }: { projectPath: string }) {
           }}
         >
           {allSelected ? "Deselect All" : "Select All"}
+        </button>
+        <button
+          className="m-pressable -my-2 flex h-11 items-center px-1 text-xs font-medium text-destructive disabled:opacity-40"
+          disabled={!!busy || loading || !selected.length}
+          onClick={() => handleDiscard(selected)}
+        >
+          {busy === "discard" ? "Discarding…" : allSelected ? "Discard All" : "Discard Selected"}
         </button>
       </div>
       <div className={cn(CARD, "divide-y divide-border/70")}>
@@ -894,7 +903,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
         className="w-full"
         onClick={handleCommit}
         loading={busy === "commit"}
-        disabled={loading || !subject.trim() || selected.length === 0}
+        disabled={!!busy || loading || !subject.trim() || selected.length === 0}
       >
         {busy === "commit" ? "Committing..." : `Commit ${selected.length} file${selected.length !== 1 ? "s" : ""}`}
       </MButton>
@@ -928,7 +937,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
         </div>
         {nativeChrome ? (
           // The actions are in the bar's menu; this only says when one is running.
-          busy && busy !== "commit" ? (
+          busy && busy !== "commit" && busy !== "discard" ? (
             <div className="flex items-center gap-2 pr-2 text-sm text-muted-foreground" role="status">
               <Loader2 className="size-4 animate-spin" />
               {{ pull: "Pulling...", push: "Pushing...", stash: "Stashing...", refresh: "Refreshing..." }[busy]}

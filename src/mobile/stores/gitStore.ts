@@ -20,7 +20,7 @@ interface GitStore {
   /** `quiet` refreshes in place, without the loading state (file-watcher updates). */
   refresh: (projectPath: string, options?: { quiet?: boolean }) => Promise<void>;
   commit: (projectPath: string, message: string, files?: string[]) => Promise<void>;
-  discardFile: (projectPath: string, filePath: string) => Promise<void>;
+  discardFiles: (projectPath: string, filePaths: string[]) => Promise<void>;
   checkoutBranch: (projectPath: string, branch: string) => Promise<void>;
   createBranch: (projectPath: string, name: string) => Promise<void>;
   pull: (projectPath: string) => Promise<void>;
@@ -130,8 +130,17 @@ export const useGitStore = create<GitStore>((set, get) => {
 
     commit: (projectPath, commitMessage, files) =>
       run(projectPath, "commit", { message: commitMessage, files }, "Failed to commit"),
-    discardFile: (projectPath, filePath) =>
-      run(projectPath, "discard_file", { filePath }, "Failed to discard file", { busy: false, rethrow: false }),
+    discardFiles: async (projectPath, filePaths) => {
+      const portal = useConnectionStore.getState().activePortalId;
+      try {
+        await invoke("discard_files", { repoPath: projectPath, filePaths });
+      } finally {
+        const connection = useConnectionStore.getState();
+        if (connection.activePortalId === portal && connection.activeProject?.path === projectPath) {
+          await get().refresh(projectPath, { quiet: true });
+        }
+      }
+    },
     checkoutBranch: (projectPath, branch) =>
       run(projectPath, "checkout_branch", { branch }, "Failed to checkout branch"),
     createBranch: (projectPath, name) =>

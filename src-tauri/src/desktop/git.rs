@@ -555,62 +555,60 @@ impl GitService {
     }
 
     pub fn discard_file(repo_path: &str, file_path: &str) -> Result<(), String> {
+        Self::discard_files(repo_path, &[file_path.to_owned()])
+    }
+
+    pub fn discard_files(repo_path: &str, file_paths: &[String]) -> Result<(), String> {
+        use std::collections::HashSet;
+
         let repo = Repository::open(repo_path).map_err(|e| e.to_string())?;
-        let full_path = std::path::Path::new(repo_path).join(file_path);
+        let mut opts = StatusOptions::new();
+        opts.include_untracked(true).recurse_untracked_dirs(true);
+        let statuses = repo.statuses(Some(&mut opts)).map_err(|e| e.to_string())?;
+        let selected: HashSet<&str> = file_paths.iter().map(String::as_str).collect();
+        let mut tracked = Vec::new();
+        let mut added = Vec::new();
+        let mut untracked = Vec::new();
+        let root = repo.workdir().ok_or("No working directory")?;
 
-        // Check if this path is a submodule
-        if repo.find_submodule(file_path).is_ok() {
-            // Reset submodule to the commit recorded in HEAD
-            let output = cmd_no_window("git")
-                .arg("-C")
-                .arg(repo_path)
-                .args(["submodule", "update", "--init", "--force", "--"])
-                .arg(file_path)
-                .output()
-                .map_err(|e| format!("Failed to run git submodule update: {}", e))?;
-
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                return Err(format!("git submodule update failed: {}", stderr.trim()));
+        // Only operate on exact paths still reported as changed by Git.
+        for entry in statuses.iter() {
+            let Some(path) = entry.path().ok().filter(|p| selected.contains(p)) else { continue };
+            let status = entry.status();
+            if status.is_index_new() {
+                added.push(path.to_owned());
+            } else if status == git2::Status::WT_NEW {
+                untracked.push(path.to_owned());
+            } else {
+                tracked.push(path.to_owned());
             }
-
-            // Also unstage any staged submodule changes
-            let _ = cmd_no_window("git")
-                .arg("-C")
-                .arg(repo_path)
-                .args(["reset", "HEAD", "--"])
-                .arg(file_path)
-                .output();
-
-            return Ok(());
         }
 
-        // Check if file is untracked (not in HEAD)
-        let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
-        let is_untracked = match &head {
-            Some(tree) => tree.get_path(std::path::Path::new(file_path)).is_err(),
-            None => true, // No HEAD means all files are untracked
-        };
-
-        if is_untracked {
-            // For untracked files, just delete them
-            if full_path.exists() {
-                if full_path.is_dir() {
-                    std::fs::remove_dir_all(&full_path).map_err(|e| e.to_string())?;
-                } else {
-                    std::fs::remove_file(&full_path).map_err(|e| e.to_string())?;
+        // Git updates the index and working tree together, including submodule checkouts.
+        // Chunk arguments to stay within command-line limits for large selections.
+        for (args, paths) in [
+            (&["restore", "--source=HEAD", "--staged", "--worktree", "--recurse-submodules"][..], tracked),
+            (&["rm", "--force"][..], added),
+        ] {
+            for chunk in paths.chunks(32) {
+                let output = cmd_no_window("git").arg("-C").arg(repo_path)
+                    .arg("--literal-pathspecs").args(args).arg("--").args(chunk)
+                    .output().map_err(|e| e.to_string())?;
+                if !output.status.success() {
+                    return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
                 }
             }
-        } else {
-            // For tracked files, restore from HEAD
-            let mut checkout_builder = git2::build::CheckoutBuilder::new();
-            checkout_builder.path(file_path);
-            checkout_builder.force();
-
-            repo.checkout_head(Some(&mut checkout_builder))
-                .map_err(|e| e.to_string())?;
         }
-
+        for path in untracked {
+            let full_path = root.join(path.trim_end_matches('/'));
+            // Git reports nested untracked repositories as one directory row.
+            let result = if path.ends_with('/') && !full_path.is_symlink() {
+                std::fs::remove_dir_all(full_path)
+            } else {
+                std::fs::remove_file(full_path)
+            };
+            result.map_err(|e| format!("{}: {}", path, e))?;
+        }
         Ok(())
     }
 
@@ -1994,6 +1992,42 @@ impl GitService {
 mod tests {
     use super::GitService;
     use std::process::Command;
+
+    #[test]
+    fn discard_selection_restores_only_listed_files_and_clears_their_index_changes() {
+        let dir = std::env::temp_dir().join(format!("orca-discard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let repo = dir.to_str().unwrap();
+        let git = |args: &[&str]| {
+            assert!(Command::new("git").current_dir(&dir).args(args).status().unwrap().success());
+        };
+        git(&["init", "-q"]);
+        for name in ["[ab].txt", "a.txt", "deleted"] {
+            std::fs::write(dir.join(name), "original").unwrap();
+        }
+        git(&["add", "."]);
+        git(&["-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-qm", "initial"]);
+        for name in ["[ab].txt", "a.txt", "staged-new"] {
+            std::fs::write(dir.join(name), "staged").unwrap();
+        }
+        git(&["add", "-A"]);
+        std::fs::write(dir.join("[ab].txt"), "unstaged").unwrap();
+        std::fs::remove_file(dir.join("deleted")).unwrap();
+        std::fs::write(dir.join("untracked"), "new").unwrap();
+        std::fs::write(dir.join("arrived-later"), "keep").unwrap();
+
+        let paths = ["[ab].txt", "deleted", "staged-new", "untracked"].map(String::from);
+        GitService::discard_files(repo, &paths).unwrap();
+        GitService::discard_files(repo, &paths).unwrap();
+        let status = GitService::get_status(repo).unwrap();
+        assert_eq!(status.staged, ["a.txt"]);
+        assert!(status.unstaged.is_empty());
+        assert_eq!(status.untracked, ["arrived-later"]);
+        for name in ["[ab].txt", "deleted"] {
+            assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "original");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn unchecked_staged_file_is_not_committed() {

@@ -1126,6 +1126,13 @@ fn discard_file(repo_path: String, file_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn discard_files(repo_path: String, file_paths: Vec<String>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || GitService::discard_files(&repo_path, &file_paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn add_to_gitignore(repo_path: String, pattern: String) -> Result<(), String> {
     GitService::add_to_gitignore(&repo_path, &pattern)
 }
@@ -4543,6 +4550,7 @@ pub fn run() {
             get_history,
             get_commit_diff,
             discard_file,
+            discard_files,
             add_to_gitignore,
             get_remote_url,
             discard_hunk,
