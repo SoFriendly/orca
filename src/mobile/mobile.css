@@ -155,6 +155,7 @@
   html.orca-mobile .selectable * {
     -webkit-user-select: text;
     user-select: text;
+    -webkit-touch-callout: default;
   }
 }
 
@@ -294,6 +295,11 @@ html.orca-mobile .xterm .xterm-viewport {
   overscroll-behavior: contain;
   background-color: transparent;
 }
+html.orca-mobile .xterm-image-layer-top,
+html.orca-mobile .xterm-image-layer-bottom,
+html.orca-mobile .orca-kitty-unicode-layer {
+  pointer-events: none !important;
+}
 
 /* QR scanning: the camera preview sits behind the webview, so everything but
    the scanner overlay gets out of its way. */
@@ -369,7 +375,7 @@ html.orca-mobile.scanning body > *:not(.scanner-overlay) {
   color: hsl(var(--foreground));
   font-family: "MesloLGS NF", "SF Mono", Menlo, monospace;
   font-size: 0.875rem;
-  transition: background-color 0.12s;
+  transition: color 0.12s;
 }
 .m-capsule-mod {
   min-width: 2.25rem;
@@ -399,12 +405,12 @@ html.orca-mobile.scanning body > *:not(.scanner-overlay) {
   }
 }
 .m-capsule-key:active {
-  background-color: hsl(var(--foreground) / 0.14);
+  color: hsl(var(--primary));
 }
 .m-capsule-key-on,
 .m-capsule-key-on:active {
-  background-color: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
+  color: hsl(var(--primary));
+  font-weight: 600;
 }
 
 /* The arrow stick, opened: a dark glass dial under the thumb. The quarter being

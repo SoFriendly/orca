@@ -30,7 +30,7 @@ interface GitStore {
   stashDrop: (projectPath: string, index: number) => Promise<void>;
   undoLastCommit: (projectPath: string) => Promise<void>;
   revertCommit: (projectPath: string, commitId: string) => Promise<void>;
-  generateCommitMessage: (diffs: FileDiff[]) => Promise<{ subject: string; description: string }>;
+  generateCommitMessage: (diffs: FileDiff[], forceRefresh?: boolean) => Promise<{ subject: string; description: string }>;
   /** The files one commit changed. Read-only, so it leaves the store alone. */
   getCommitDiff: (projectPath: string, commitId: string) => Promise<FileDiff[]>;
 }
@@ -158,11 +158,11 @@ export const useGitStore = create<GitStore>((set, get) => {
       invoke<FileDiff[]>("get_commit_diff", { repoPath: projectPath, commitId }),
 
     // The desktop adds its own AI provider and key; none of that lives on the phone.
-    generateCommitMessage: async (diffs) => {
+    generateCommitMessage: async (diffs, forceRefresh = false) => {
       try {
         const result = await invoke<{ subject: string; description?: string }>(
           "generate_commit_message",
-          { diffs }
+          { diffs, forceRefresh }
         );
         return { subject: result.subject, description: result.description || "" };
       } catch (err) {

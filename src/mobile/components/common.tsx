@@ -47,29 +47,90 @@ export function sessionSummary(
   return parts.join(" · ");
 }
 
-/** The buttons every screen carries: desktop connection (leading) and settings (trailing). */
+/** The buttons every screen carries: desktop connection / host switcher (leading) and settings (trailing). */
 export function useBarActions(): { leading: BarAction[]; trailing: BarAction[] } {
   const status = useConnectionStore((s) => s.status);
+  const reconnecting = useConnectionStore((s) => s.reconnecting);
   const desktopName = useConnectionStore((s) => s.desktopDeviceName);
+  const activePortalId = useConnectionStore((s) => s.activePortalId);
+  const linkedPortals = useConnectionStore((s) => s.linkedPortals);
   const openSheet = useUiStore((s) => s.openSheet);
   const screenMenu = useUiStore((s) => s.screenMenu);
   const connected = status === "connected";
+  const connecting = status === "connecting" || status === "pairing" || reconnecting;
+
+  const connectionMenu =
+    linkedPortals.length > 0
+      ? [
+          ...linkedPortals.map((portal) => {
+            const isCurrent = portal.id === activePortalId;
+            return {
+              id: `portal:${portal.id}`,
+              title: portal.name,
+              subtitle:
+                isCurrent && connected
+                  ? `Connected · ${portal.host}`
+                  : isCurrent && connecting
+                    ? `Connecting… · ${portal.host}`
+                    : portal.host,
+              sfSymbol: isCurrent && connected ? "checkmark" : "desktopcomputer",
+            };
+          }),
+          { id: "add", title: "Add Desktop…", sfSymbol: "plus" },
+          ...(connected
+            ? [{ id: "disconnect", title: "Disconnect", sfSymbol: "bolt.slash", destructive: true }]
+            : activePortalId
+              ? [{ id: "reconnect", title: "Reconnect", sfSymbol: "arrow.clockwise" }]
+              : []),
+        ]
+      : undefined;
+
+  const onSelectConnection = async (itemId: string) => {
+    if (itemId === "add") {
+      openSheet("connect");
+      return;
+    }
+    if (itemId === "reconnect") {
+      haptics.selection();
+      useConnectionStore.getState().connect().catch(() => {});
+      return;
+    }
+    if (itemId === "disconnect") {
+      if (await confirm("Disconnect", `Disconnect from ${desktopName || "desktop"}?`, "Disconnect", true)) {
+        useConnectionStore.getState().disconnect();
+        haptics.notify("warning");
+      }
+      return;
+    }
+    if (itemId.startsWith("portal:")) {
+      const portalId = itemId.slice("portal:".length);
+      if (portalId === activePortalId && connected) return;
+      haptics.selection();
+      try {
+        await useConnectionStore.getState().selectPortal(portalId);
+        haptics.notify("success");
+      } catch (err) {
+        haptics.notify("error");
+        showAlert("Connection Failed", errorText(err, "Failed to connect"));
+      }
+    }
+  };
 
   return {
     leading: [
       {
         id: "connection",
-        label: connected ? desktopName || "Connected" : "Not connected",
-        sfSymbol: connected ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark",
-        icon: connected ? Monitor : MonitorOff,
-        tint: connected ? "#22c55e" : "#ef4444",
-        onPress: async () => {
-          if (!connected) return openSheet("connect");
-          if (await confirm("Disconnect", `Disconnect from ${desktopName || "desktop"}?`, "Disconnect", true)) {
-            useConnectionStore.getState().disconnect();
-            haptics.notify("warning");
-          }
-        },
+        label: connected ? desktopName || "Connected" : connecting ? "Connecting…" : "Not connected",
+        sfSymbol: connected
+          ? "desktopcomputer"
+          : connecting
+            ? "desktopcomputer"
+            : "desktopcomputer.trianglebadge.exclamationmark",
+        icon: connected || connecting ? Monitor : MonitorOff,
+        tint: connected ? "#22c55e" : connecting ? "#f59e0b" : "#ef4444",
+        onPress: () => openSheet("connect"),
+        menu: connectionMenu,
+        onSelect: connectionMenu ? onSelectConnection : undefined,
       },
     ],
     trailing: [
@@ -483,29 +544,100 @@ export function BranchPicker() {
   );
 }
 
+const ORCA_FRAMES = [
+  {
+    whale: ["       .      /|    ", "       '  .-'   \\   ", "         / o     \\_/\\"],
+    waves: "~^~^~^~^~^~^~^~^~^~^~",
+  },
+  {
+    whale: ["      o .     /|    ", "          .-'   \\   ", "         / o     \\_/\\"],
+    waves: "^~^~^~^~^~^~^~^~^~^~^",
+  },
+  {
+    whale: ["     ·   ·    /|    ", "          .-'   \\   ", "         / o     \\_/\\"],
+    waves: "~^~^~^~^~^~^~^~^~^~^~",
+  },
+  {
+    whale: ["              /|    ", "          .-'   \\   ", "         / o     \\_/\\"],
+    waves: "^~^~^~^~^~^~^~^~^~^~^",
+  },
+];
+
+const BRAILLE = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/**
+ * Monospace ASCII Orca reconnecting animation shown during startup and brief
+ * background/network reconnects instead of flashing an error screen.
+ */
+export function ReconnectingView({
+  desktopName,
+  detail,
+  compact = false,
+}: {
+  desktopName?: string | null;
+  detail?: string | null;
+  compact?: boolean;
+}) {
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const id = setInterval(() => setTick((t) => t + 1), 160);
+    return () => clearInterval(id);
+  }, []);
+
+  const frame = ORCA_FRAMES[Math.floor(tick / 2) % ORCA_FRAMES.length];
+  const spinner = BRAILLE[tick % BRAILLE.length];
+
+  return (
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center px-6 text-center",
+        compact ? "py-6" : "flex-1 py-12"
+      )}
+    >
+      <div
+        aria-hidden="true"
+        className="mb-4 select-none rounded-2xl border border-border/60 bg-card/60 px-5 py-3.5"
+        style={{ fontFamily: '"MesloLGS NF", "SF Mono", Menlo, monospace' }}
+      >
+        <pre className="m-0 text-left text-[13px] leading-[1.25] text-primary">
+          {frame.whale.join("\n")}
+        </pre>
+        <pre className="m-0 text-left text-[13px] leading-[1.25] text-primary/45">
+          {frame.waves}
+        </pre>
+      </div>
+      <div className="flex items-center gap-2 font-mono text-[14px] font-medium text-foreground">
+        <span aria-hidden="true" className="text-primary">
+          {spinner}
+        </span>
+        <span>Reconnecting to {desktopName || "desktop"}…</span>
+      </div>
+      {detail && <p className="mt-1.5 text-xs text-muted-foreground">{detail}</p>}
+    </div>
+  );
+}
+
 /**
  * What a project tab shows when it can't work yet: not connected, or no
  * project chosen. Returns null when the tab should render normally.
  */
 export function ProjectGate({ what }: { what: string }) {
   const status = useConnectionStore((s) => s.status);
+  const reconnecting = useConnectionStore((s) => s.reconnecting);
   const desktopName = useConnectionStore((s) => s.desktopDeviceName);
   const hasPortal = useConnectionStore((s) => !!s.activePortalId);
   const project = useConnectionStore((s) => s.activeProject);
   const openSheet = useUiStore((s) => s.openSheet);
   const setTab = useUiStore((s) => s.setTab);
 
-  if (status === "connecting" || status === "pairing") {
+  if (status === "connecting" || status === "pairing" || reconnecting) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center px-8 py-12 text-center">
-        <Loader2 className="mb-3 size-7 animate-spin text-primary" />
-        <h2 className="text-base font-semibold text-foreground">
-          Connecting to {desktopName || "desktop"}…
-        </h2>
-        {project && (
-          <p className="mt-1.5 text-sm text-muted-foreground">Restoring {project.name}</p>
-        )}
-      </div>
+      <ReconnectingView
+        desktopName={desktopName}
+        detail={project ? `Restoring ${project.name}` : "Waiting for desktop…"}
+      />
     );
   }
 

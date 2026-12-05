@@ -45,6 +45,8 @@ export type ConnectionStatus = "disconnected" | "connecting" | "pairing" | "conn
 
 interface ConnectionStore {
   status: ConnectionStatus;
+  /** True while auto-reconnect is actively retrying a brief drop (suppresses the error screen). */
+  reconnecting: boolean;
   error: string | null;
   /** The active desktop turned this phone away: it was unlinked there, or the passphrase changed. */
   needsPairing: boolean;
@@ -94,8 +96,10 @@ function cancelReconnect() {
 
 function scheduleReconnect() {
   if (reconnectTimer || !autoReconnect) return;
-  const delay = Math.min(2000 * 2 ** reconnectAttempt, 30_000);
+  const delay = reconnectAttempt === 0 ? 350 : Math.min(1500 * 2 ** (reconnectAttempt - 1), 30_000);
   reconnectAttempt++;
+  const keepQuiet = reconnectAttempt <= 3;
+  useConnectionStore.setState({ reconnecting: keepQuiet });
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     const state = useConnectionStore.getState();
@@ -147,6 +151,7 @@ export const useConnectionStore = create<ConnectionStore>()(
   persist(
     (set, get) => ({
       status: "disconnected",
+      reconnecting: false,
       error: null,
       needsPairing: false,
       desktopDeviceName: null,
@@ -169,12 +174,12 @@ export const useConnectionStore = create<ConnectionStore>()(
 
         autoReconnect = true;
         cancelReconnect();
-        set({ status: "connecting", error: null, needsPairing: false, hasReceivedInitialStatus: false, remoteTerminals: [] });
+        set({ status: "connecting", reconnecting: true, error: null, needsPairing: false, hasReceivedInitialStatus: false, remoteTerminals: [] });
 
         try {
           await remote.connect(portal.host, portal.port);
         } catch (err) {
-          set({ status: "disconnected", error: errorMessage(err, "Connection failed") });
+          set({ status: "disconnected", reconnecting: autoReconnect && reconnectAttempt < 3, error: errorMessage(err, "Connection failed") });
           // Desktop asleep, Tailscale off, network switch: keep trying.
           scheduleReconnect();
           return;
@@ -191,6 +196,7 @@ export const useConnectionStore = create<ConnectionStore>()(
             remote.disconnect();
             set((state) => ({
               status: "disconnected",
+              reconnecting: false,
               needsPairing: true,
               error: (response.error as string) || "This desktop no longer recognises this device",
               linkedPortals: state.linkedPortals.map((p) =>
@@ -203,6 +209,7 @@ export const useConnectionStore = create<ConnectionStore>()(
           const name = (response.desktopDeviceName as string) || portal.name;
           set((state) => ({
             status: "connected",
+            reconnecting: false,
             desktopDeviceName: name,
             linkedPortals: state.linkedPortals.map((p) =>
               p.id === portal.id ? { ...p, name, isOnline: true, lastSeen: Date.now() } : p
@@ -211,7 +218,7 @@ export const useConnectionStore = create<ConnectionStore>()(
           get().requestStatus();
         } catch (err) {
           remote.disconnect();
-          set({ status: "disconnected", error: errorMessage(err, "Connection failed") });
+          set({ status: "disconnected", reconnecting: autoReconnect && reconnectAttempt < 3, error: errorMessage(err, "Connection failed") });
           scheduleReconnect();
         }
       },
@@ -224,6 +231,7 @@ export const useConnectionStore = create<ConnectionStore>()(
         remote.disconnect();
         set((state) => ({
           status: "disconnected",
+          reconnecting: false,
           activeProject: null,
           availableProjects: [],
           remoteTerminals: [],
@@ -327,6 +335,8 @@ export const useConnectionStore = create<ConnectionStore>()(
         const portal = get().linkedPortals.find((p) => p.id === portalId);
         if (!portal) throw new Error("Desktop not found");
         get().disconnect();
+        import("./terminalStore").then(({ useTerminalStore }) => useTerminalStore.getState().reset()).catch(() => {});
+        import("./gitStore").then(({ useGitStore }) => useGitStore.getState().reset(true)).catch(() => {});
         const savedOpen = get().openProjectsByPortal[portalId] ?? [];
         const savedActive = get().activeProjectByPortal[portalId] ?? savedOpen[0] ?? null;
         set({
@@ -334,7 +344,9 @@ export const useConnectionStore = create<ConnectionStore>()(
           desktopDeviceName: portal.name,
           activeProject: savedActive,
           openProjects: savedOpen,
+          hasReceivedInitialStatus: false,
           needsPairing: false,
+          error: null,
         });
         await get().connect();
         const { status, error } = get();
@@ -427,7 +439,7 @@ export const useConnectionStore = create<ConnectionStore>()(
         }
         cancelReconnect();
         reconnectAttempt = 0;
-        set({ status: "disconnected" });
+        set({ status: "disconnected", reconnecting: true });
         get().connect();
       },
 
@@ -591,6 +603,7 @@ export function initConnection() {
     watchedProjectKey = "";
     useConnectionStore.setState((state) => ({
       status: "disconnected",
+      reconnecting: autoReconnect && !!state.activePortalId && !state.needsPairing,
       linkedPortals: state.linkedPortals.map((p) =>
         p.id === state.activePortalId ? { ...p, isOnline: false } : p
       ),

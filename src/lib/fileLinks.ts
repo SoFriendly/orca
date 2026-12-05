@@ -144,6 +144,9 @@ export function findFileLinksInLine(lineContent: string): ParsedFileLink[] {
 
     const ext = filePath.split(".").pop()?.toLowerCase();
     if (!ext || !FILE_EXTENSIONS.has(ext)) continue;
+    // Require a path separator for single-letter extensions (.c, .h, .m, .r) so
+    // ordinary text like "a.m" or "u.r" never triggers a false file link.
+    if (ext.length === 1 && !filePath.includes("/")) continue;
 
     // Avoid matching domain names inside URLs like https://foo.com/bar.ts (already handled by WebLinks)
     const matchStart = lineContent.indexOf(fullMatch, match.index);

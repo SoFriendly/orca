@@ -16,7 +16,7 @@ import {
 import { isImageFilePath } from "@/lib/fileLinks";
 import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../stores/connectionStore";
-import { haptics } from "../lib/platform";
+import { haptics, writeClipboard } from "../lib/platform";
 import { MButton, Sheet } from "./ui";
 
 export interface MobileFileTarget {
@@ -152,7 +152,7 @@ export function FileViewerSheet({
 
   const copyPath = () => {
     if (!file) return;
-    navigator.clipboard?.writeText(file.path).catch(() => {});
+    writeClipboard(file.path).catch(() => {});
     haptics.selection();
     setCopiedPath(true);
     setTimeout(() => setCopiedPath(false), 1600);
@@ -160,7 +160,7 @@ export function FileViewerSheet({
 
   const copyContent = () => {
     if (text === null) return;
-    navigator.clipboard?.writeText(text).catch(() => {});
+    writeClipboard(text).catch(() => {});
     haptics.selection();
     setCopiedContent(true);
     setTimeout(() => setCopiedContent(false), 1600);
@@ -203,6 +203,7 @@ export function FileViewerSheet({
         )
       }
       full
+      flush
     >
       {file && (
         <div className="flex min-h-0 flex-1 flex-col">
@@ -327,7 +328,7 @@ export function FileViewerSheet({
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
               </div>
             ) : text !== null ? (
-              <div className="min-w-full py-2 pb-10 font-mono text-[12px] leading-[1.55]">
+              <div className="selectable min-w-full py-2 pb-10 font-mono text-[12px] leading-[1.55]">
                 {lines.map((lineText, idx) => {
                   const num = idx + 1;
                   const highlighted = rangeStart > 0 && num >= rangeStart && num <= rangeEnd;
@@ -386,6 +387,7 @@ export function InlineImageSheet({
       title={image?.title || "Terminal Image"}
       icon={<ImageIcon className="size-4 text-primary" />}
       full
+      flush
     >
       {image && (
         <div className="flex min-h-0 flex-1 flex-col">

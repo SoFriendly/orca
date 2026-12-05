@@ -278,13 +278,21 @@ export default function ConnectSheet({ open, onClose }: { open: boolean; onClose
           )}
         </Card>
 
+        {count > 0 && (
+          <Card title={`Linked Desktops (${count})`} icon={<Monitor className="size-[18px] text-info" />} description="Tap any desktop to switch immediately">
+            <LinkedDesktops onSwitched={onClose} />
+          </Card>
+        )}
+
         <Card title="Add Desktop" icon={<QrCode className="size-[18px] text-ai" />} description="Scan the QR code shown in Orca's settings on your computer">
           <AddDesktop onPaired={onClose} />
         </Card>
 
-        <Card title={`Linked Desktops (${count})`} icon={<Monitor className="size-[18px] text-info" />} description="Switch between connected desktop machines">
-          <LinkedDesktops onSwitched={onClose} />
-        </Card>
+        {count === 0 && (
+          <Card title="Linked Desktops (0)" icon={<Monitor className="size-[18px] text-info" />} description="Switch between connected desktop machines">
+            <LinkedDesktops onSwitched={onClose} />
+          </Card>
+        )}
 
         <Card title="How to Connect">
           <ol className="space-y-3">

@@ -247,7 +247,7 @@ pub struct TerminalState {
     pub desktop_size: Option<(u16, u16)>,  // Last (cols, rows) owned by desktop
 }
 
-const MAX_OUTPUT_BUFFER_SIZE: usize = 4 * 1024 * 1024; // 4MB buffer so inline images survive attach replay
+const MAX_OUTPUT_BUFFER_SIZE: usize = 512 * 1024; // 512KB buffer so inline images survive attach replay without sluggish replays
 
 // Terminal info for listing
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3155,10 +3155,25 @@ async fn claude_simple_request(
     Err("No text response from Claude".to_string())
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct CommitSuggestion {
     subject: String,
     description: String,
+}
+
+static COMMIT_MSG_CACHE: std::sync::OnceLock<Mutex<HashMap<u64, CommitSuggestion>>> =
+    std::sync::OnceLock::new();
+static COMMIT_MSG_INFLIGHT: std::sync::OnceLock<
+    Mutex<HashMap<u64, tokio::sync::broadcast::Sender<Result<CommitSuggestion, String>>>>,
+> = std::sync::OnceLock::new();
+
+fn commit_msg_cache() -> &'static Mutex<HashMap<u64, CommitSuggestion>> {
+    COMMIT_MSG_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn commit_msg_inflight(
+) -> &'static Mutex<HashMap<u64, tokio::sync::broadcast::Sender<Result<CommitSuggestion, String>>>> {
+    COMMIT_MSG_INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3411,11 +3426,13 @@ async fn generate_commit_message(
     api_key: String,
     provider: Option<String>,
     model: Option<String>,
+    force_refresh: Option<bool>,
 ) -> Result<CommitSuggestion, String> {
     if api_key.is_empty() {
         return Err("No API key provided".to_string());
     }
 
+    let force = force_refresh.unwrap_or(false);
     let provider_str = provider.as_deref().unwrap_or("groq");
     let mut config = get_provider_config(provider_str);
     if let Some(m) = model {
@@ -3438,7 +3455,8 @@ async fn generate_commit_message(
         metadata_patterns.iter().any(|p| filename == *p || filename.ends_with(".lock"))
     };
 
-    // Separate diffs into code changes and metadata changes
+    // Separate diffs into code changes and metadata changes (sorted by path so
+    // desktop and mobile produce the exact same cache key for identical changes).
     let mut code_diffs: Vec<&FileDiff> = Vec::new();
     let mut metadata_diffs: Vec<&FileDiff> = Vec::new();
 
@@ -3449,6 +3467,8 @@ async fn generate_commit_message(
             code_diffs.push(diff);
         }
     }
+    code_diffs.sort_by(|a, b| a.path.cmp(&b.path));
+    metadata_diffs.sort_by(|a, b| a.path.cmp(&b.path));
 
     // Build summary - prioritize code changes
     let mut changes_summary = String::new();
@@ -3507,6 +3527,41 @@ async fn generate_commit_message(
         changes_summary.push_str("\n... (truncated)");
     }
 
+    // Share generated messages across desktop and mobile (and coalesce simultaneous
+    // requests) so viewing the same diff on both devices only makes one AI API call.
+    let cache_key = {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        provider_str.hash(&mut hasher);
+        config.commit_model.hash(&mut hasher);
+        changes_summary.hash(&mut hasher);
+        hasher.finish()
+    };
+
+    if !force {
+        if let Some(cached) = commit_msg_cache().lock().get(&cache_key).cloned() {
+            return Ok(cached);
+        }
+        let existing_rx = commit_msg_inflight()
+            .lock()
+            .get(&cache_key)
+            .map(|tx| tx.subscribe());
+        if let Some(mut rx) = existing_rx {
+            if let Ok(result) = rx.recv().await {
+                return result;
+            }
+            if let Some(cached) = commit_msg_cache().lock().get(&cache_key).cloned() {
+                return Ok(cached);
+            }
+        }
+    }
+
+    let (inflight_tx, _) = tokio::sync::broadcast::channel(4);
+    commit_msg_inflight()
+        .lock()
+        .insert(cache_key, inflight_tx.clone());
+
     let prompt = format!(
         r#"Analyze these git changes and generate a commit message.
 
@@ -3524,61 +3579,76 @@ Keep the description brief or empty if the subject is self-explanatory."#,
         changes_summary
     );
 
-    let client = http_client();
+    let generation_result: Result<CommitSuggestion, String> = async {
+        let client = http_client();
 
-    let content = if config.is_claude {
-        claude_simple_request(
-            &client, &api_key, &config.commit_model, &config.endpoint,
-            None, &prompt, config.commit_max_tokens,
-        ).await?
-    } else {
-        // OpenAI-compatible path (Groq, OpenAI)
-        let request = AiRequest {
-            model: config.commit_model.clone(),
-            messages: vec![AiMessage::user(&prompt)],
-            temperature: if config.supports_temperature { Some(0.3) } else { None },
-            max_tokens: if config.use_max_completion_tokens { None } else { Some(config.commit_max_tokens) },
-            max_completion_tokens: if config.use_max_completion_tokens { Some(config.commit_max_tokens) } else { None },
-            tools: None,
-            tool_choice: None,
+        let content = if config.is_claude {
+            claude_simple_request(
+                &client, &api_key, &config.commit_model, &config.endpoint,
+                None, &prompt, config.commit_max_tokens,
+            ).await?
+        } else {
+            // OpenAI-compatible path (Groq, OpenAI)
+            let request = AiRequest {
+                model: config.commit_model.clone(),
+                messages: vec![AiMessage::user(&prompt)],
+                temperature: if config.supports_temperature { Some(0.3) } else { None },
+                max_tokens: if config.use_max_completion_tokens { None } else { Some(config.commit_max_tokens) },
+                max_completion_tokens: if config.use_max_completion_tokens { Some(config.commit_max_tokens) } else { None },
+                tools: None,
+                tool_choice: None,
+            };
+
+            let response = client
+                .post(&config.endpoint)
+                .header("Authorization", format!("Bearer {}", api_key))
+                .header("Content-Type", "application/json")
+                .json(&request)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            if !response.status().is_success() {
+                let error_text = response.text().await.unwrap_or_default();
+                return Err(format!("API error: {}", error_text));
+            }
+
+            let ai_response: AiResponse = response.json().await.map_err(|e| e.to_string())?;
+
+            ai_response.choices.first()
+                .and_then(|c| c.message.content.clone())
+                .ok_or_else(|| "No response from AI".to_string())?
         };
 
-        let response = client
-            .post(&config.endpoint)
-            .header("Authorization", format!("Bearer {}", api_key))
-            .header("Content-Type", "application/json")
-            .json(&request)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        // Strip markdown code fences if present (e.g., ```json ... ```)
+        let json_content = content
+            .trim()
+            .strip_prefix("```json")
+            .or_else(|| content.trim().strip_prefix("```"))
+            .unwrap_or(content.trim())
+            .trim()
+            .strip_suffix("```")
+            .unwrap_or(content.trim())
+            .trim();
 
-        if !response.status().is_success() {
-            let error_text = response.text().await.unwrap_or_default();
-            return Err(format!("API error: {}", error_text));
+        // Parse the JSON response
+        let suggestion: CommitSuggestion = serde_json::from_str(json_content)
+            .map_err(|e| format!("Failed to parse AI response: {} - Content: {}", e, json_content))?;
+        Ok(suggestion)
+    }
+    .await;
+
+    if let Ok(ref suggestion) = generation_result {
+        let mut cache = commit_msg_cache().lock();
+        if cache.len() >= 64 {
+            cache.clear();
         }
+        cache.insert(cache_key, suggestion.clone());
+    }
+    commit_msg_inflight().lock().remove(&cache_key);
+    let _ = inflight_tx.send(generation_result.clone());
 
-        let ai_response: AiResponse = response.json().await.map_err(|e| e.to_string())?;
-
-        ai_response.choices.first()
-            .and_then(|c| c.message.content.clone())
-            .ok_or_else(|| "No response from AI".to_string())?
-    };
-
-    // Strip markdown code fences if present (e.g., ```json ... ```)
-    let json_content = content
-        .trim()
-        .strip_prefix("```json")
-        .or_else(|| content.trim().strip_prefix("```"))
-        .unwrap_or(content.trim())
-        .trim()
-        .strip_suffix("```")
-        .unwrap_or(content.trim())
-        .trim();
-
-    // Parse the JSON response
-    let suggestion: CommitSuggestion = serde_json::from_str(json_content)
-        .map_err(|e| format!("Failed to parse AI response: {} - Content: {}", e, json_content))?;
-    Ok(suggestion)
+    generation_result
 }
 
 #[tauri::command]

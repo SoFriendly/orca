@@ -636,7 +636,7 @@ export class KittyUnicodeAddon implements ITerminalAddon {
       canvas.style.width = "100%";
       canvas.style.height = "100%";
       canvas.style.pointerEvents = "none";
-      canvas.style.zIndex = "6";
+      canvas.style.zIndex = "3";
       screen.appendChild(canvas);
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d");

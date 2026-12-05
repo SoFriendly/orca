@@ -19,7 +19,7 @@ import { resolveProjectTab, showAlert, useUiStore } from "../stores/uiStore";
 import { haptics, isIOS, relativeTime } from "../lib/platform";
 import { remote } from "../lib/remote";
 import { RefreshScroll } from "../components/RefreshScroll";
-import { useBarActions } from "../components/common";
+import { ReconnectingView, useBarActions } from "../components/common";
 import { Field, MButton, SectionLabel, Sheet, TextInput, TopBar } from "../components/ui";
 
 const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -75,6 +75,7 @@ function SessionPills({ assistants, shells }: { assistants: number; shells: numb
 export default function ProjectsScreen() {
   const actions = useBarActions();
   const status = useConnectionStore((s) => s.status);
+  const reconnecting = useConnectionStore((s) => s.reconnecting);
   const error = useConnectionStore((s) => s.error);
   const desktopName = useConnectionStore((s) => s.desktopDeviceName);
   const hasPortal = useConnectionStore((s) => !!s.activePortalId);
@@ -305,12 +306,9 @@ export default function ProjectsScreen() {
           )}
 
           {!connected && (
-            <div className="flex flex-col items-center py-8 text-center">
-              {status === "connecting" || status === "pairing" ? (
-                <>
-                  <Loader2 className="mb-3 size-6 animate-spin text-primary" />
-                  <p className="text-muted-foreground">Connecting to {desktopName || "your desktop"}...</p>
-                </>
+            <div className="flex flex-col items-center py-4 text-center">
+              {status === "connecting" || status === "pairing" || reconnecting ? (
+                <ReconnectingView desktopName={desktopName} compact />
               ) : (
                 <>
                   <p className="mb-4 max-w-sm text-muted-foreground">

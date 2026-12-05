@@ -8,12 +8,13 @@ import {
   ClipboardPaste,
   Code2,
   CornerDownLeft,
+  ImagePlus,
   Loader2,
-  Pencil,
   Plus,
   Rocket,
   Sparkles,
   Terminal,
+  TextSelect,
   X,
 } from "lucide-react";
 import { belongsToProject, type TerminalSession } from "@/lib/terminalSessions";
@@ -22,7 +23,8 @@ import { BUILT_IN_ASSISTANTS } from "@/lib/assistants";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { applyTabOrder, showAlert, useUiStore } from "../stores/uiStore";
-import { haptics, keyTap } from "../lib/platform";
+import { haptics, keyTap, readClipboard, readClipboardImage } from "../lib/platform";
+import { formatPathForTerminal, prepareImageFile, uploadImageToDesktop } from "../lib/sendImage";
 import { primaryHex } from "../native/chrome";
 import { nativeSheets, useNativeSheet } from "../native/sheets";
 import { ProjectBar, ProjectGate } from "../components/common";
@@ -166,7 +168,9 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   const [renameTab, setRenameTab] = useState<TerminalSession | null>(null);
   const [installedCommands, setInstalledCommands] = useState<string[]>([]);
   const [isCheckingInstalled, setIsCheckingInstalled] = useState(true);
+  const [sendingImage, setSendingImage] = useState(false);
   const terminalRef = useRef<RemoteXtermHandle>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isConnected = status === "connected";
   const activeTabId = projectId ? activeTabByProject[projectId] : undefined;
@@ -296,10 +300,54 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
     haptics.impact("light");
   };
 
+  const pasteIntoTerminal = (text: string) => {
+    if (terminalRef.current) terminalRef.current.paste(text);
+    else send(text);
+    haptics.impact("light");
+  };
+
+  const uploadAndAttachImage = async (image: { base64: string; mime: string }) => {
+    setSendingImage(true);
+    try {
+      const desktopPath = await uploadImageToDesktop(image);
+      pasteIntoTerminal(formatPathForTerminal(desktopPath));
+      haptics.notify("success");
+    } catch (err) {
+      showAlert("Send Image", err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingImage(false);
+    }
+  };
+
+  const handleImagePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || sendingImage) return;
+    setSendingImage(true);
+    try {
+      const prepared = await prepareImageFile(file);
+      const desktopPath = await uploadImageToDesktop(prepared);
+      pasteIntoTerminal(formatPathForTerminal(desktopPath));
+      haptics.notify("success");
+    } catch (err) {
+      showAlert("Send Image", err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingImage(false);
+    }
+  };
+
   const paste = async () => {
     try {
-      const text = await navigator.clipboard.readText();
-      if (text) send(text);
+      const text = await readClipboard();
+      if (text) {
+        pasteIntoTerminal(text);
+        return;
+      }
+      const image = await readClipboardImage();
+      if (image) {
+        await uploadAndAttachImage(image);
+        return;
+      }
     } catch {
       showAlert("Paste", "Could not read the clipboard.");
     }
@@ -374,21 +422,41 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
 
           {activeTab && (
             <>
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.selection();
-                  setRenameTab(activeTab);
-                }}
-                aria-label="Rename tab"
-                className="m-pressable flex h-10 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground"
-              >
-                <Pencil className="size-4" />
-              </button>
-              <button {...keyTap(() => send("\n"))} aria-label="New line" className={toolButton}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleImagePicked}
+              />
+              <button type="button" {...keyTap(() => send("\r"))} aria-label="Enter" className={toolButton}>
                 <CornerDownLeft className="size-[18px]" />
               </button>
-              <button {...keyTap(paste)} aria-label="Paste" className={toolButton}>
+              <button
+                type="button"
+                disabled={sendingImage}
+                onClick={() => {
+                  haptics.selection();
+                  fileInputRef.current?.click();
+                }}
+                aria-label="Send image"
+                className={cn(toolButton, sendingImage && "opacity-60")}
+              >
+                {sendingImage ? (
+                  <Loader2 className="size-[18px] animate-spin" />
+                ) : (
+                  <ImagePlus className="size-[18px]" />
+                )}
+              </button>
+              <button
+                type="button"
+                {...keyTap(() => terminalRef.current?.openCopySheet())}
+                aria-label="Select and copy text"
+                className={toolButton}
+              >
+                <TextSelect className="size-[18px]" />
+              </button>
+              <button type="button" {...keyTap(paste)} aria-label="Paste" className={toolButton}>
                 <ClipboardPaste className="size-[18px]" />
               </button>
             </>

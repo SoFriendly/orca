@@ -637,7 +637,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     if (pendingAutoGenerate.current && filesToCommit.size > 0 && autoCommitMessage) {
       pendingAutoGenerate.current = false;
       hasGeneratedInitialMessage.current = true;
-      generateCommitMessage();
+      generateCommitMessage(false);
     }
   }, [filesToCommit, autoCommitMessage]);
 
@@ -1361,7 +1361,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
     return projectPath;
   };
 
-  const generateCommitMessage = async () => {
+  const generateCommitMessage = async (forceRefresh = false) => {
     // Filter diffs to only include selected files
     const selectedDiffs = diffs.filter(d => filesToCommit.has(d.path));
     if (selectedDiffs.length === 0) return;
@@ -1381,6 +1381,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
         apiKey: aiApiKey,
         provider: aiProviderType,
         model: aiModel,
+        forceRefresh,
       });
       setCommitSubject(suggestion.subject);
       setCommitDescription(suggestion.description);
@@ -4343,7 +4344,7 @@ export default function GitPanel({ projectPath, isGitRepo, onRefresh, onInitRepo
               variant="ghost"
               size="sm"
               className="w-full text-xs text-muted-foreground hover:text-foreground"
-              onClick={generateCommitMessage}
+              onClick={() => generateCommitMessage(true)}
               disabled={isGenerating}
             >
               <Sparkles className="mr-1.5 h-3 w-3" />

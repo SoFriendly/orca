@@ -5,12 +5,13 @@ import {
   CornerDownLeft,
   Eraser,
   History,
+  ImagePlus,
   Loader2,
-  Pencil,
   Plus,
   Send,
   Sparkles,
   Terminal,
+  TextSelect,
   Wand2,
   X,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { ProjectBar, ProjectGate } from "../components/common";
 import { TabManageSheets, useSortableTabs } from "../components/SortableTabs";
 import { EmptyState, IconButton, MButton, SectionLabel } from "../components/ui";
 import { haptics, keyTap } from "../lib/platform";
+import { formatPathForTerminal, prepareImageFile, uploadImageToDesktop } from "../lib/sendImage";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { applyTabOrder, showAlert, useUiStore } from "../stores/uiStore";
@@ -71,6 +73,8 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const terminalRef = useRef<RemoteXtermHandle>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [sendingImage, setSendingImage] = useState(false);
   const autoLaunchedProjects = useRef<Set<string>>(new Set());
   const focusOnReturn = useRef<"input" | "terminal" | null>(null);
 
@@ -229,7 +233,8 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
 
   const handleNewLine = () => {
     if (!currentId) return;
-    sendInput(currentId, "\n");
+    if (terminalRef.current) terminalRef.current.send("\r");
+    else sendInput(currentId, "\r");
     haptics.impact("light");
   };
 
@@ -238,6 +243,25 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
     terminalRef.current?.clear();
     useTerminalStore.getState().clearOutput(currentId);
     haptics.impact("light");
+  };
+
+  const handleImagePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !currentId || sendingImage) return;
+    setSendingImage(true);
+    try {
+      const prepared = await prepareImageFile(file);
+      const desktopPath = await uploadImageToDesktop(prepared);
+      const formatted = formatPathForTerminal(desktopPath);
+      if (terminalRef.current) terminalRef.current.paste(formatted);
+      else sendInput(currentId, formatted);
+      haptics.notify("success");
+    } catch (err) {
+      showAlert("Send Image", err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingImage(false);
+    }
   };
 
   const handleGenerateCommand = async () => {
@@ -422,14 +446,28 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
             </div>
             {currentTerminal && (
               <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleImagePicked}
+                />
                 <IconButton
-                  icon={Pencil}
-                  label="Rename tab"
-                  className="text-muted-foreground"
+                  icon={sendingImage ? Loader2 : ImagePlus}
+                  label="Send image"
+                  disabled={sendingImage}
+                  className={cn("text-muted-foreground", sendingImage && "[&_svg]:animate-spin")}
                   onClick={() => {
                     haptics.selection();
-                    setRenameTab(currentTerminal);
+                    fileInputRef.current?.click();
                   }}
+                />
+                <IconButton
+                  icon={TextSelect}
+                  label="Select and copy text"
+                  className="text-muted-foreground"
+                  {...keyTap(() => terminalRef.current?.openCopySheet())}
                 />
                 <IconButton icon={Eraser} label="Clear" className="text-muted-foreground" {...keyTap(handleClear)} />
               </>
@@ -581,7 +619,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               )}
               <button
                 type="button"
-                aria-label="New line"
+                aria-label="Enter"
                 {...keyTap(handleNewLine)}
                 className="m-pressable flex h-11 w-9 shrink-0 items-center justify-center text-primary"
               >

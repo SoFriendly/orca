@@ -27,6 +27,7 @@ import {
   type MobileFileTarget,
   type MobileInlineImage,
 } from "./FileViewerSheet";
+import { TerminalCopySheet, type TerminalSnapshot } from "./TerminalCopySheet";
 
 const ANSI: Record<"dark" | "tokyo" | "light", ITheme> = {
   dark: {
@@ -78,7 +79,11 @@ export interface RemoteXtermHandle {
   blur: () => void;
   /** Send bytes as if typed, honouring a held Ctrl from the key bar. */
   send: (data: string) => void;
+  /** Paste text respecting bracketed paste mode when the terminal enables it. */
+  paste: (text: string) => void;
   clear: () => void;
+  /** Open the native text selection & copy sheet for this terminal's buffer. */
+  openCopySheet: () => void;
 }
 
 interface Props {
@@ -370,7 +375,11 @@ function isTerminalProbeReply(data: string): boolean {
     data.startsWith("\x1b_G") ||
     data.startsWith("\x1bP>|") ||
     data.startsWith("\x1b]1337;ReportCellSize=") ||
-    /^\x1b\[\?[\d;]+[cS]$/.test(data)
+    data.startsWith("\x1b]10;") ||
+    data.startsWith("\x1b]11;") ||
+    /^\x1b\[\?[\d;]+[cS]$/.test(data) ||
+    /^\x1b\[[468];[\d;]*t$/.test(data) ||
+    /^\x1b\[\d+;\d+R$/.test(data)
   );
 }
 
@@ -474,6 +483,62 @@ function findPlainUrlAtOffset(text: string, offset: number): string | null {
   return null;
 }
 
+function snapshotTerminal(term: XTerm, targetBufferRow?: number): TerminalSnapshot {
+  const buf = term.buffer.active;
+  const maxRawRows = 800;
+  const startRaw = Math.max(0, buf.length - maxRawRows);
+
+  const lines: string[] = [];
+  let focusLine: number | undefined;
+  let current = "";
+  let hasCurrent = false;
+
+  for (let row = startRaw; row < buf.length; row++) {
+    const line = buf.getLine(row);
+    if (!line) continue;
+    const text = line.translateToString(true);
+    if (line.isWrapped && hasCurrent) {
+      current += text;
+    } else {
+      if (hasCurrent) lines.push(current);
+      current = text;
+      hasCurrent = true;
+    }
+    if (targetBufferRow !== undefined && row === targetBufferRow) {
+      focusLine = lines.length;
+    }
+  }
+  if (hasCurrent) lines.push(current);
+
+  // Trim trailing empty rows at the bottom of the buffer.
+  while (lines.length > 0 && !lines[lines.length - 1].trim()) {
+    lines.pop();
+  }
+  if (focusLine !== undefined && focusLine >= lines.length) {
+    focusLine = lines.length > 0 ? lines.length - 1 : undefined;
+  }
+
+  // Visible viewport text for 1-tap Copy Screen.
+  const visible: string[] = [];
+  const viewStart = buf.viewportY;
+  const viewEnd = Math.min(buf.length, viewStart + term.rows);
+  for (let row = viewStart; row < viewEnd; row++) {
+    const line = buf.getLine(row);
+    if (!line) continue;
+    const text = line.translateToString(true);
+    if (line.isWrapped && visible.length > 0) visible[visible.length - 1] += text;
+    else visible.push(text);
+  }
+  while (visible.length > 0 && !visible[visible.length - 1].trim()) visible.pop();
+
+  return {
+    lines,
+    visibleText: visible.join("\n"),
+    focusLine,
+    cols: term.cols,
+  };
+}
+
 const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   { terminalId, className, fontSize = 13, keyBar = true },
   ref
@@ -488,8 +553,11 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
   const shift = useUiStore((s) => s.shift);
   const toggleModifier = useUiStore((s) => s.toggleModifier);
   const tapRef = useRef<{ x: number; y: number; at: number } | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const longPressedRef = useRef(false);
   const [viewingFile, setViewingFile] = useState<MobileFileTarget | null>(null);
   const [viewingImage, setViewingImage] = useState<MobileInlineImage | null>(null);
+  const [copySnapshot, setCopySnapshot] = useState<TerminalSnapshot | null>(null);
   const theme = useThemeStore((s) => s.resolved);
   const light = useThemeStore((s) => s.light);
   const customTheme = useThemeStore((s) => s.customTheme);
@@ -525,7 +593,22 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     focus: () => termRef.current?.focus(),
     blur: () => termRef.current?.blur(),
     send: (data) => transmitRef.current(data),
+    paste: (text) => {
+      const term = termRef.current;
+      if (term) {
+        resetKeyboard.current?.();
+        term.paste(text);
+      } else {
+        transmitRef.current(text);
+      }
+    },
     clear: () => termRef.current?.clear(),
+    openCopySheet: () => {
+      const term = termRef.current;
+      if (!term) return;
+      haptics.selection();
+      setCopySnapshot(snapshotTerminal(term));
+    },
   }));
 
   const [ready, setReady] = useState<{ terminalId: string; fontSize: number }>();
@@ -575,8 +658,13 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
         activate: (_event, uri) => openUri(uri),
       },
     });
+    const isPhoneOwned = () =>
+      Boolean(
+        useConnectionStore.getState().remoteTerminals.find((rt) => rt.id === terminalId)?.spawnedByPhone,
+      );
+
     const fit = new FitAddon();
-    const imageAddon = new ImageAddon();
+    const imageAddon = new ImageAddon({ enableSizeReports: isPhoneOwned() });
     const kittyAddon = new KittyUnicodeAddon();
     term.loadAddon(fit);
     term.loadAddon(new Unicode11Addon());
@@ -587,54 +675,57 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     term.open(host);
     // Answer XTVERSION so phone-spawned assistants also detect iTerm2 inline images.
     term.parser.registerCsiHandler({ prefix: ">", final: "q" }, () => {
-      term.input("\x1bP>|iTerm2 3.6.0\x1b\\", false);
+      if (isPhoneOwned()) term.input("\x1bP>|iTerm2 3.6.0\x1b\\", false);
       return true;
     });
-    // Pointer/trackpad file link provider (touch taps are also handled in onPointerUp).
-    const fileLinkDisposable = term.registerLinkProvider({
-      provideLinks(bufferLineNumber, callback) {
-        const logical = getLogicalLine(term, bufferLineNumber - 1);
-        if (!logical || !logical.full.trim()) {
-          callback(undefined);
-          return;
-        }
-        const parsed = findFileLinksInLine(logical.full);
-        if (parsed.length === 0) {
-          callback(undefined);
-          return;
-        }
-        const cum: number[] = [0];
-        for (const l of logical.lines) cum.push(cum[cum.length - 1] + l.length);
-        const cwd = getTerminalCwd(terminalId);
-        const result: ILink[] = parsed.map((link) => {
-          let sLine = 0;
-          for (let i = logical.lines.length - 1; i >= 0; i--) {
-            if (link.startIndex >= cum[i]) { sLine = i; break; }
-          }
-          let eLine = 0;
-          for (let i = logical.lines.length - 1; i >= 0; i--) {
-            if (link.endIndex > cum[i]) { eLine = i; break; }
-          }
-          return {
-            range: {
-              start: { x: link.startIndex - cum[sLine] + 1, y: logical.startRow + sLine + 1 },
-              end: { x: link.endIndex - cum[eLine] + 1, y: logical.startRow + eLine + 1 },
-            },
-            text: link.text,
-            activate: () => {
-              haptics.selection();
-              setViewingFile({
-                path: resolveFilePath(link.path, cwd),
-                line: link.line,
-                endLine: link.endLine,
-                column: link.column,
-              });
-            },
-          };
-        });
-        callback(result);
-      },
-    });
+    // Pointer/trackpad file link provider on non-iOS; touch taps are handled in onPointerUp
+    // so xterm's Linkifier2 never interferes with iOS touch scrolling or keyboard focus.
+    const fileLinkDisposable = !isIOS
+      ? term.registerLinkProvider({
+          provideLinks(bufferLineNumber, callback) {
+            const logical = getLogicalLine(term, bufferLineNumber - 1);
+            if (!logical || !logical.full.trim()) {
+              callback(undefined);
+              return;
+            }
+            const parsed = findFileLinksInLine(logical.full);
+            if (parsed.length === 0) {
+              callback(undefined);
+              return;
+            }
+            const cum: number[] = [0];
+            for (const l of logical.lines) cum.push(cum[cum.length - 1] + l.length);
+            const cwd = getTerminalCwd(terminalId);
+            const result: ILink[] = parsed.map((link) => {
+              let sLine = 0;
+              for (let i = logical.lines.length - 1; i >= 0; i--) {
+                if (link.startIndex >= cum[i]) { sLine = i; break; }
+              }
+              let eLine = 0;
+              for (let i = logical.lines.length - 1; i >= 0; i--) {
+                if (link.endIndex > cum[i]) { eLine = i; break; }
+              }
+              return {
+                range: {
+                  start: { x: link.startIndex - cum[sLine] + 1, y: logical.startRow + sLine + 1 },
+                  end: { x: link.endIndex - cum[eLine] + 1, y: logical.startRow + eLine + 1 },
+                },
+                text: link.text,
+                activate: () => {
+                  haptics.selection();
+                  setViewingFile({
+                    path: resolveFilePath(link.path, cwd),
+                    line: link.line,
+                    endLine: link.endLine,
+                    column: link.column,
+                  });
+                },
+              };
+            });
+            callback(result);
+          },
+        })
+      : null;
     termRef.current = term;
     imageAddonRef.current = imageAddon;
     kittyAddonRef.current = kittyAddon;
@@ -707,18 +798,16 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     }
     useConnectionStore.getState().attachTerminal(terminalId);
     const store = useTerminalStore.getState();
+    let isReplaying = true;
     const onData = term.onData((data) => {
       if (data === imeEcho) {
         imeEcho = undefined;
         return;
       }
       imeEcho = undefined;
-      // Avoid sending duplicate terminal capability replies when the desktop
-      // Terminal component owns this PTY and already answers probes.
-      const isPhoneOwned = Boolean(
-        useConnectionStore.getState().remoteTerminals.find((rt) => rt.id === terminalId)?.spawnedByPhone,
-      );
-      if (!isPhoneOwned && isTerminalProbeReply(data)) return;
+      // Suppress automated terminal capability replies during replay or when
+      // the desktop Terminal owns this PTY so stray escape bytes never leak into input.
+      if (isTerminalProbeReply(data) && (isReplaying || !isPhoneOwned())) return;
       transmitRef.current(data);
     });
 
@@ -748,28 +837,39 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     };
     refit();
     for (const chunk of store.getOutput(terminalId)) term.write(chunk);
+    term.write("", () => { isReplaying = false; });
     const unsubscribe = store.subscribe(terminalId, (chunk) => term.write(chunk));
     let detached = false;
+    let detachTimer: ReturnType<typeof setTimeout> | undefined;
     const detach = () => {
+      clearTimeout(detachTimer);
+      detachTimer = undefined;
       if (detached) return;
       detached = true;
       useConnectionStore.getState().detachTerminal(terminalId);
       store.clearOutput(terminalId);
     };
     const reattach = () => {
+      clearTimeout(detachTimer);
+      detachTimer = undefined;
       if (useConnectionStore.getState().status !== "connected") return;
       lastSize = "";
       refit();
       if (detached) {
         detached = false;
+        isReplaying = true;
         term.reset();
         useConnectionStore.getState().attachTerminal(terminalId, true);
+        setTimeout(() => { isReplaying = false; }, 600);
       }
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        // Release the shared PTY back to the desktop while the phone is locked or in another app.
-        detach();
+        // Delay detach briefly so Control Center / Notification Center glances
+        // do not reset and replay the terminal, while locking the phone releases
+        // the shared PTY back to the desktop.
+        clearTimeout(detachTimer);
+        detachTimer = setTimeout(detach, 4000);
       } else if (document.visibilityState === "visible") {
         reattach();
       }
@@ -788,6 +888,8 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     return () => {
       clearTimeout(resizeTimer);
       clearTimeout(echoTimer);
+      clearTimeout(detachTimer);
+      clearTimeout(longPressTimerRef.current);
       unsubConn();
       detach();
       iosKeyboard?.dispose();
@@ -797,7 +899,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       observer.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       onData.dispose();
-      fileLinkDisposable.dispose();
+      fileLinkDisposable?.dispose();
       unsubscribe();
       term.dispose();
       termRef.current = null;
@@ -839,12 +941,49 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
         className="min-h-0 flex-1 overflow-hidden"
         onPointerDown={(e) => {
           tapRef.current = { x: e.clientX, y: e.clientY, at: e.timeStamp };
-          const term = termRef.current;
-          if (term && term.cols >= 2 && term.rows >= 1) {
-            useTerminalStore.getState().resizeTerminal(terminalId, term.cols, term.rows).catch(() => {});
+          longPressedRef.current = false;
+          clearTimeout(longPressTimerRef.current);
+          const clientY = e.clientY;
+          longPressTimerRef.current = setTimeout(() => {
+            longPressTimerRef.current = undefined;
+            const term = termRef.current;
+            if (!term) return;
+            longPressedRef.current = true;
+            tapRef.current = null;
+            let bufferRow: number | undefined;
+            const screen = term.element?.querySelector(".xterm-screen") as HTMLElement | null;
+            if (screen && term.rows > 0) {
+              const rect = screen.getBoundingClientRect();
+              const relY = clientY - rect.top;
+              if (relY >= 0 && relY <= rect.height) {
+                const viewRow = Math.min(term.rows - 1, Math.floor((relY / rect.height) * term.rows));
+                bufferRow = term.buffer.active.viewportY + viewRow;
+              }
+            }
+            haptics.impact("medium");
+            setCopySnapshot(snapshotTerminal(term, bufferRow));
+          }, 480);
+        }}
+        onPointerMove={(e) => {
+          const down = tapRef.current;
+          if (!down) return;
+          if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = undefined;
           }
         }}
+        onPointerCancel={() => {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = undefined;
+          tapRef.current = null;
+        }}
         onPointerUp={(e) => {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = undefined;
+          if (longPressedRef.current) {
+            longPressedRef.current = false;
+            return;
+          }
           // xterm takes over touch events for scrolling, so no click ever fires
           // on a phone. A short, still touch is a tap: check inline images &
           // links at the tapped cell first, otherwise bring up the keyboard.
@@ -918,7 +1057,12 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
                   return;
                 }
                 const fileLinks = findFileLinksInLine(logical.full);
-                const hit = fileLinks.find((l) => offset >= l.startIndex && offset < l.endIndex);
+                const hit = fileLinks.find(
+                  (l) =>
+                    offset >= l.startIndex &&
+                    offset < l.endIndex &&
+                    (l.path.includes("/") || l.line !== undefined),
+                );
                 if (hit) {
                   haptics.selection();
                   const cwd = getTerminalCwd(terminalId);
@@ -939,6 +1083,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       />
       <FileViewerSheet file={viewingFile} onClose={() => setViewingFile(null)} />
       <InlineImageSheet image={viewingImage} onClose={() => setViewingImage(null)} />
+      <TerminalCopySheet snapshot={copySnapshot} onClose={() => setCopySnapshot(null)} />
       {keyBar && (
         // Three glass capsules: the sticky modifiers, the keys a phone keyboard
         // buries (this one scrolls sideways and fades out at its ends), and

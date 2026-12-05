@@ -173,6 +173,7 @@ export function Sheet({
   title,
   icon,
   full = false,
+  flush = false,
   dismissable = true,
   children,
 }: {
@@ -181,6 +182,8 @@ export function Sheet({
   title: string;
   icon?: ReactNode;
   full?: boolean;
+  /** Let the child own its own pinned header and scrolling region edge-to-edge. */
+  flush?: boolean;
   dismissable?: boolean;
   children: ReactNode;
 }) {
@@ -254,8 +257,16 @@ export function Sheet({
           </div>
         </div>
         <div
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5"
-          style={{ paddingBottom: "calc(max(env(safe-area-inset-bottom), 1.25rem) + 0.25rem)" }}
+          className={
+            flush
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : "min-h-0 flex-1 overflow-y-auto overscroll-contain px-5"
+          }
+          style={
+            flush
+              ? undefined
+              : { paddingBottom: "calc(max(env(safe-area-inset-bottom), 1.25rem) + 0.25rem)" }
+          }
         >
           {children}
         </div>

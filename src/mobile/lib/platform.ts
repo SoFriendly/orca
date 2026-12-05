@@ -99,3 +99,31 @@ export function keyTap(action: () => void) {
     onClick: action,
   };
 }
+
+export interface ClipboardImage {
+  base64: string;
+  mime: string;
+}
+
+export async function readClipboard(): Promise<string> {
+  if (isIOS) {
+    const text = await invoke<string | null>("read_clipboard_text");
+    return text ?? "";
+  }
+  return navigator.clipboard.readText();
+}
+
+export async function readClipboardImage(): Promise<ClipboardImage | null> {
+  if (isIOS) {
+    return invoke<ClipboardImage | null>("read_clipboard_image");
+  }
+  return null;
+}
+
+export async function writeClipboard(text: string): Promise<void> {
+  if (isIOS) {
+    await invoke("write_clipboard_text", { text });
+    return;
+  }
+  await navigator.clipboard.writeText(text);
+}

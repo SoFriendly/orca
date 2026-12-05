@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useGitStore } from "../stores/gitStore";
 import { confirm, showAlert, useUiStore } from "../stores/uiStore";
-import { haptics, relativeTime } from "../lib/platform";
+import { haptics, relativeTime, writeClipboard } from "../lib/platform";
 import { ProjectBar, ProjectGate } from "../components/common";
 import { Badge, IconButton, MButton, SectionLabel, Sheet, TextInput } from "../components/ui";
 import { RefreshScroll } from "../components/RefreshScroll";
@@ -66,7 +66,7 @@ function useMediaQuery(query: string) {
 
 async function copyText(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text);
     haptics.notify("success");
   } catch {
     // No clipboard access: show it, so it can be selected and copied by hand.
@@ -572,7 +572,7 @@ function GitPanel({ projectPath }: { projectPath: string }) {
     const paths = selected.map((f) => f.path);
     setGenerating(true);
     try {
-      const result = await generateCommitMessage(selectedDiffs);
+      const result = await generateCommitMessage(selectedDiffs, !auto);
       if (run !== generation.current) return;
       // Someone who started typing while it was thinking keeps what they typed.
       if (auto && subjectRef.current.trim()) return;
