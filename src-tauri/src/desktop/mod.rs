@@ -261,6 +261,8 @@ pub struct TerminalInfo {
     pub project_id: Option<String>,
     #[serde(rename = "spawnedByPhone")]
     pub spawned_by_phone: bool,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 // Git watcher state - holds the debouncer and stop signal
@@ -831,6 +833,8 @@ fn spawn_terminal(
             terminal_type,
             project_id,
             spawned_by_phone,
+            cols: initial_cols,
+            rows: initial_rows,
         },
         started: std::time::Instant::now(),
         output_buffer,
@@ -914,6 +918,8 @@ fn resize_terminal(
                     })
                     .map_err(|e| e.to_string())?;
                 terminal.current_size = (cols, rows);
+                terminal.info.cols = cols;
+                terminal.info.rows = rows;
                 if mobile {
                     resized_remotely = true;
                 }
@@ -947,6 +953,8 @@ fn restore_desktop_terminal_size(state: &AppState, id: &str) {
                     .is_ok()
                 {
                     terminal.current_size = (cols, rows);
+                    terminal.info.cols = cols;
+                    terminal.info.rows = rows;
                 }
             }
         }

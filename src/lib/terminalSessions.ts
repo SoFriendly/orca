@@ -5,6 +5,8 @@ export interface TerminalSession {
   type: "shell" | "assistant";
   projectId?: string | null;
   spawnedByPhone?: boolean;
+  cols?: number;
+  rows?: number;
 }
 
 interface ProjectLocation {

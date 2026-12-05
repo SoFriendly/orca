@@ -563,16 +563,21 @@ fn handle_message(inner: &Arc<Inner>, state: &Arc<AppState>, client_id: u64, mes
 
         "attach_terminal" => {
             let terminal_id = str_field("terminalId");
-            let buffer = state.terminals.lock().get(&terminal_id).map(|t| t.output_buffer.clone());
+            let found = state.terminals.lock().get(&terminal_id).map(|t| (t.output_buffer.clone(), t.current_size));
             // A terminal the phone spawned itself is already streaming to it.
             let replay = message["replay"].as_bool().unwrap_or(true);
-            watch_terminal(inner, &terminal_id, Some(client_id), buffer.as_deref(), replay);
-            send(inner, client_id, json!({
+            watch_terminal(inner, &terminal_id, Some(client_id), found.as_ref().map(|(b, _)| b.as_ref()), replay);
+            let mut reply = json!({
                 "type": "attach_terminal_response",
                 "id": new_id(),
                 "terminalId": terminal_id,
-                "success": buffer.is_some(),
-            }));
+                "success": found.is_some(),
+            });
+            if let Some((_, (cols, rows))) = found {
+                reply["cols"] = json!(cols);
+                reply["rows"] = json!(rows);
+            }
+            send(inner, client_id, reply);
         }
 
         "detach_terminal" => {

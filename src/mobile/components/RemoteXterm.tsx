@@ -1,5 +1,6 @@
 import { bindIOSKeyboard, isNativeTextKey } from "../lib/iosTerminalKeyboard";
 import { keyboardCorrection } from "../lib/keyboardCorrection";
+import { inferReplayCols } from "../lib/replayWidth";
 import { DELETE_INPUT_LINE } from "@/lib/terminalSessions";
 import { useConnectionStore } from "../stores/connectionStore";
 // A terminal running on the desktop, drawn here with xterm.js.
@@ -796,9 +797,14 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       input?.addEventListener("beforeinput", beforeInput);
       input?.addEventListener("input", afterInput);
     }
-    useConnectionStore.getState().attachTerminal(terminalId);
     const store = useTerminalStore.getState();
+    let disposed = false;
     let isReplaying = true;
+    let awaitingReplay = false;
+    let pendingReplay: Uint8Array[] = [];
+    let replayTimeout: ReturnType<typeof setTimeout> | undefined;
+    let replayEpoch = 0;
+
     const onData = term.onData((data) => {
       if (data === imeEcho) {
         imeEcho = undefined;
@@ -811,12 +817,12 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       transmitRef.current(data);
     });
 
-    // Fit before replaying cursor-addressed output. A newly visible tab also
-    // reclaims its geometry if the desktop resized the shared PTY meanwhile.
+    // Resize the local xterm and desktop PTY once any width-matched replay finishes.
     let lastSize = "";
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const refit = () => {
       clearTimeout(resizeTimer);
+      if (disposed || isReplaying || awaitingReplay) return;
       if (!host.clientWidth || !host.clientHeight) {
         lastSize = "";
         return;
@@ -835,10 +841,79 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       if (lastSize) resizeTimer = setTimeout(resize, 120);
       else resize();
     };
-    refit();
-    for (const chunk of store.getOutput(terminalId)) term.write(chunk);
-    term.write("", () => { isReplaying = false; });
-    const unsubscribe = store.subscribe(terminalId, (chunk) => term.write(chunk));
+
+    const flushReplay = (info?: { cols?: number; rows?: number }) => {
+      if (!awaitingReplay || disposed) return;
+      awaitingReplay = false;
+      clearTimeout(replayTimeout);
+      replayTimeout = undefined;
+      const epoch = replayEpoch;
+
+      const chunks = pendingReplay;
+      pendingReplay = [];
+
+      const target = host.clientWidth && host.clientHeight ? fit.proposeDimensions() : null;
+      const phoneCols = target && target.cols >= 2 ? target.cols : term.cols;
+      const phoneRows = target && target.rows >= 1 ? target.rows : term.rows;
+
+      const session = useConnectionStore.getState().remoteTerminals.find((rt) => rt.id === terminalId);
+      const inferredCols = inferReplayCols(chunks);
+      const reportedCols = info?.cols ?? session?.cols;
+      const reportedRows = info?.rows ?? session?.rows;
+
+      // Replay cursor-addressed output (Claude Code, Codex, etc.) at the width
+      // those bytes were rendered for, then reflow cleanly down to phone width
+      // before telling the desktop PTY to resize.
+      let replayCols = phoneCols;
+      if (inferredCols && inferredCols > phoneCols) {
+        replayCols = inferredCols;
+      } else if (reportedCols && reportedCols > phoneCols) {
+        replayCols = reportedCols;
+      }
+      replayCols = Math.max(phoneCols, Math.min(320, replayCols));
+      const replayRows =
+        replayCols > phoneCols
+          ? Math.max(phoneRows, Math.min(120, reportedRows ?? 48))
+          : phoneRows;
+
+      if (term.cols !== replayCols || term.rows !== replayRows) {
+        term.resize(replayCols, replayRows);
+      }
+      for (const chunk of chunks) {
+        term.write(chunk);
+      }
+      term.write("", () => {
+        if (epoch !== replayEpoch || disposed) return;
+        isReplaying = false;
+        lastSize = "";
+        refit();
+        term.scrollToBottom();
+      });
+    };
+
+    const startAttach = (resetTerm: boolean) => {
+      replayEpoch++;
+      clearTimeout(replayTimeout);
+      clearTimeout(resizeTimer);
+      pendingReplay = [];
+      isReplaying = true;
+      awaitingReplay = true;
+      if (resetTerm) term.reset();
+      store.clearOutput(terminalId);
+      useConnectionStore.getState().attachTerminal(terminalId, true);
+      const epoch = replayEpoch;
+      replayTimeout = setTimeout(() => {
+        if (epoch === replayEpoch && !disposed) flushReplay();
+      }, 650);
+    };
+
+    const unsubscribe = store.subscribe(terminalId, (chunk) => {
+      if (awaitingReplay) pendingReplay.push(chunk);
+      else term.write(chunk);
+    });
+    const unsubAttach = store.onAttached(terminalId, (info) => flushReplay(info));
+    startAttach(false);
+
     let detached = false;
     let detachTimer: ReturnType<typeof setTimeout> | undefined;
     const detach = () => {
@@ -853,14 +928,12 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
       clearTimeout(detachTimer);
       detachTimer = undefined;
       if (useConnectionStore.getState().status !== "connected") return;
-      lastSize = "";
-      refit();
       if (detached) {
         detached = false;
-        isReplaying = true;
-        term.reset();
-        useConnectionStore.getState().attachTerminal(terminalId, true);
-        setTimeout(() => { isReplaying = false; }, 600);
+        startAttach(true);
+      } else {
+        lastSize = "";
+        refit();
       }
     };
     const onVisibilityChange = () => {
@@ -886,11 +959,14 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      disposed = true;
       clearTimeout(resizeTimer);
       clearTimeout(echoTimer);
       clearTimeout(detachTimer);
+      clearTimeout(replayTimeout);
       clearTimeout(longPressTimerRef.current);
       unsubConn();
+      unsubAttach();
       detach();
       iosKeyboard?.dispose();
       resetKeyboard.current = undefined;

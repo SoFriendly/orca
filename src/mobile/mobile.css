@@ -363,6 +363,20 @@ html.orca-mobile.scanning body > *:not(.scanner-overlay) {
   -webkit-mask-image: linear-gradient(to right, transparent, #000 1.25rem, #000 calc(100% - 1.25rem), transparent);
   mask-image: linear-gradient(to right, transparent, #000 1.25rem, #000 calc(100% - 1.25rem), transparent);
 }
+/* Horizontal tab strips in Assistant and Terminal headers: softly dissolve into
+   the trailing toolbar icons (or left edge when scrolled) instead of clipping hard. */
+.m-tab-scroll[data-fade="right"] {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.75rem), transparent);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 1.75rem), transparent);
+}
+.m-tab-scroll[data-fade="left"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 1.5rem, #000 100%);
+  mask-image: linear-gradient(to right, transparent, #000 1.5rem, #000 100%);
+}
+.m-tab-scroll[data-fade="both"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 1.5rem, #000 calc(100% - 1.75rem), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 1.5rem, #000 calc(100% - 1.75rem), transparent);
+}
 .m-capsule-scroll .m-capsule-key {
   min-width: 2.25rem;
   padding: 0 0.4375rem;

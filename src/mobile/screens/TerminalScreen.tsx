@@ -19,7 +19,7 @@ import { belongsToProject, type TerminalSession } from "@/lib/terminalSessions";
 import { cn } from "@/lib/utils";
 import RemoteXterm, { type RemoteXtermHandle } from "../components/RemoteXterm";
 import { ProjectBar, ProjectGate } from "../components/common";
-import { TabManageSheets, useSortableTabs } from "../components/SortableTabs";
+import { ScrollableTabStrip, TabManageSheets, useSortableTabs } from "../components/SortableTabs";
 import { EmptyState, IconButton, MButton, SectionLabel } from "../components/ui";
 import { haptics, keyTap } from "../lib/platform";
 import { formatPathForTerminal, prepareImageFile, uploadImageToDesktop } from "../lib/sendImage";
@@ -389,7 +389,10 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
               !currentTerminal && "md:hidden"
             )}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none py-1.5 md:hidden">
+            <ScrollableTabStrip
+              watchKey={shellTerminals.map((t) => `${t.id}:${t.title}`).join("|")}
+              className="md:hidden"
+            >
               {shellTerminals.map((terminal) => {
                 const selected = terminal.id === currentId;
                 const dragging = sortableHorizontal.draggingId === terminal.id;
@@ -432,7 +435,7 @@ export default function TerminalScreen({ active = true }: { active?: boolean }) 
                   </div>
                 );
               })}
-            </div>
+            </ScrollableTabStrip>
             <div className="hidden min-w-0 flex-1 items-center gap-2 px-2 md:flex">
               {currentTerminal && (
                 <>

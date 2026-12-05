@@ -1,8 +1,9 @@
 // Touch-friendly tab reordering (long-press + drag) and renaming (double-tap,
 // long-press menu, or pencil button) shared by Assistant and Terminal tabs.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import type { TerminalSession } from "@/lib/terminalSessions";
+import { cn } from "@/lib/utils";
 import { haptics } from "../lib/platform";
 import { primaryHex } from "../native/chrome";
 import { nativeSheets, useNativeSheet, type SheetRow } from "../native/sheets";
@@ -223,6 +224,60 @@ export function useSortableTabs({
   };
 
   return { draggingId, registerRef, getItemProps, getDragStyle };
+}
+
+/**
+ * Horizontally scrollable tab strip that softly fades whichever edge overflows
+ * so tab pills dissolve cleanly beside the top-bar action icons instead of
+ * clipping hard.
+ */
+export function ScrollableTabStrip({
+  watchKey,
+  className,
+  children,
+}: {
+  watchKey: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [fade, setFade] = useState<"none" | "left" | "right" | "both">("none");
+
+  const updateFade = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const hasLeft = el.scrollLeft > 4;
+    const hasRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    const next = hasLeft && hasRight ? "both" : hasLeft ? "left" : hasRight ? "right" : "none";
+    setFade((prev) => (prev === next ? prev : next));
+  }, []);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    updateFade();
+    const raf = requestAnimationFrame(updateFade);
+    const ro = new ResizeObserver(updateFade);
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [watchKey, updateFade]);
+
+  return (
+    <div
+      ref={ref}
+      data-fade={fade}
+      onScroll={updateFade}
+      className={cn(
+        "m-tab-scroll scrollbar-none flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-1.5 pr-2",
+        className
+      )}
+    >
+      {children}
+    </div>
+  );
 }
 
 /**

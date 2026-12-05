@@ -578,6 +578,16 @@ function handleMessage(message: RemoteMessage) {
       break;
     }
 
+    case "attach_terminal_response": {
+      const terminalId = message.terminalId as string;
+      const cols = typeof message.cols === "number" ? message.cols : undefined;
+      const rows = typeof message.rows === "number" ? message.rows : undefined;
+      import("./terminalStore").then(({ useTerminalStore }) => {
+        useTerminalStore.getState().notifyAttached(terminalId, { cols, rows });
+      });
+      break;
+    }
+
     case "git_files_changed": {
       const project = get().activeProject;
       const repoPath = message.repoPath as string;

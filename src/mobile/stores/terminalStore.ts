@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { useConnectionStore } from "./connectionStore";
 
 type OutputListener = (chunk: Uint8Array) => void;
+export type AttachInfo = { cols?: number; rows?: number };
+type AttachListener = (info: AttachInfo) => void;
 
 // Raw output lives outside React state: it arrives many times a second and
 // only the terminal view (xterm) needs it. Bytes, not strings, because a
@@ -9,6 +11,7 @@ type OutputListener = (chunk: Uint8Array) => void;
 const MAX_BUFFER_BYTES = 1024 * 1024;
 const buffers = new Map<string, { chunks: Uint8Array[]; size: number }>();
 const listeners = new Map<string, Set<OutputListener>>();
+const attachListeners = new Map<string, Set<AttachListener>>();
 
 interface TerminalStore {
   spawnTerminal: (cwd: string, command?: string, type?: "shell" | "assistant", title?: string) => Promise<string>;
@@ -20,6 +23,9 @@ interface TerminalStore {
   getOutput: (terminalId: string) => Uint8Array[];
   /** Live output from now on. Returns the unsubscribe. */
   subscribe: (terminalId: string, listener: OutputListener) => () => void;
+  /** Fired right after all replay chunks for an attach_terminal have been delivered. */
+  onAttached: (terminalId: string, listener: AttachListener) => () => void;
+  notifyAttached: (terminalId: string, info: AttachInfo) => void;
   clearOutput: (terminalId: string) => void;
   resizeTerminal: (terminalId: string, cols: number, rows: number) => Promise<void>;
   /** Drop terminals that no longer exist on the desktop (exited, or closed there). */
@@ -31,6 +37,7 @@ interface TerminalStore {
 function forget(terminalId: string) {
   buffers.delete(terminalId);
   listeners.delete(terminalId);
+  attachListeners.delete(terminalId);
 }
 
 export const useTerminalStore = create<TerminalStore>(() => ({
@@ -101,6 +108,20 @@ export const useTerminalStore = create<TerminalStore>(() => ({
     return () => listeners.get(terminalId)?.delete(listener);
   },
 
+  onAttached: (terminalId, listener) => {
+    let set_ = attachListeners.get(terminalId);
+    if (!set_) {
+      set_ = new Set();
+      attachListeners.set(terminalId, set_);
+    }
+    set_.add(listener);
+    return () => attachListeners.get(terminalId)?.delete(listener);
+  },
+
+  notifyAttached: (terminalId, info) => {
+    attachListeners.get(terminalId)?.forEach((listener) => listener(info));
+  },
+
   clearOutput: (terminalId) => {
     buffers.set(terminalId, { chunks: [], size: 0 });
   },
@@ -118,5 +139,6 @@ export const useTerminalStore = create<TerminalStore>(() => ({
   reset: () => {
     buffers.clear();
     listeners.clear();
+    attachListeners.clear();
   },
 }));

@@ -28,7 +28,7 @@ import { formatPathForTerminal, prepareImageFile, uploadImageToDesktop } from ".
 import { primaryHex } from "../native/chrome";
 import { nativeSheets, useNativeSheet } from "../native/sheets";
 import { ProjectBar, ProjectGate } from "../components/common";
-import { TabManageSheets, useSortableTabs } from "../components/SortableTabs";
+import { ScrollableTabStrip, TabManageSheets, useSortableTabs } from "../components/SortableTabs";
 import { Badge, IconButton, SectionLabel, Sheet } from "../components/ui";
 import RemoteXterm, { type RemoteXtermHandle } from "../components/RemoteXterm";
 
@@ -372,7 +372,7 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
       {/* Sessions bar: shown once there are running sessions */}
       {tabs.length > 0 && (
         <div className="flex min-h-12 shrink-0 items-center border-b border-border/80 bg-card/50 pl-2 pr-1">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none py-1.5">
+          <ScrollableTabStrip watchKey={tabs.map((t) => `${t.id}:${t.title}`).join("|")}>
             {tabs.map((tab) => {
               const selected = tab.id === activeTerminalId;
               const dragging = sortable.draggingId === tab.id;
@@ -418,7 +418,7 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
                 </div>
               );
             })}
-          </div>
+          </ScrollableTabStrip>
 
           {activeTab && (
             <>

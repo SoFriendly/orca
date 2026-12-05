@@ -20,6 +20,7 @@ All notable changes to Orca will be documented in this file.
 - **Smooth ASCII Reconnecting Animation on iPhone**: Brief drops when reopening the app now reconnect faster and show a monospace ASCII Orca wave animation instead of flashing a "Not connected" error screen.
 
 ### Bug Fixes
+- **Garbled Claude Code & Codex Output on iPhone Reconnect/Attach**: Fixed cursor-addressed TUI output becoming garbled or overlapping when attaching to a wider desktop session from iPhone or closed iPhone Duo. Mobile now replays buffered output at the terminal's original width (reported by desktop or inferred from divider rules/cursor positions), reflows cleanly to phone width, and then resizes the desktop PTY.
 - **Desktop Terminal Text Bunching After Phone Use**: Fixed desktop terminals staying stuck at the phone's narrow width after viewing a session on iPhone (which required resizing the desktop window to reflow). The PTY now automatically restores to desktop dimensions when the phone switches tabs, locks, or disconnects, and reclaims desktop width on focus, click, or typing.
 - **Open Assistant Sessions Missing on iPhone**: Fixed live desktop assistant sessions—including Antigravity CLI and reopened or multi-folder workspaces—not appearing when opening the Assistant tab on iPhone.
 
