@@ -1508,8 +1508,17 @@ fn save_clipboard_image(base64: String, mime: String) -> Result<String, String> 
 }
 
 #[tauri::command]
-fn init_repo(path: String) -> Result<(), String> {
-    GitService::init_repo(&path)
+fn init_repo(path: String) -> Result<String, String> {
+    let path = if let Some(relative) = path.strip_prefix("~/") {
+        PathBuf::from(get_home_dir()?)
+            .join(relative.trim_start_matches('/'))
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        path
+    };
+    GitService::init_repo(&path)?;
+    Ok(path)
 }
 
 #[tauri::command]

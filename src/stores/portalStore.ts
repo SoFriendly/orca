@@ -206,7 +206,10 @@ async function handleCommand(message: Record<string, unknown>) {
 
   try {
     let result: unknown;
-    if (command === "open_in_desktop_editor") {
+    if (command === "get_default_clone_path") {
+      await useSettingsStore.persist.rehydrate();
+      result = useSettingsStore.getState().defaultClonePath ?? "";
+    } else if (command === "open_in_desktop_editor") {
       const { path, cwd } = finalParams;
       if (typeof path !== "string" || typeof cwd !== "string") throw new Error("Missing file or folder");
       const editor = useSettingsStore.getState().preferredEditor;
@@ -221,7 +224,7 @@ async function handleCommand(message: Record<string, unknown>) {
     // in the project list (status updates read from the projects database).
     if (command === "clone_repo" || command === "init_repo") {
       const repoPath =
-        command === "clone_repo" && typeof result === "string"
+        typeof result === "string"
           ? result
           : (finalParams.path as string | undefined);
       if (repoPath) {

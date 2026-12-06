@@ -97,10 +97,23 @@ export default function ProjectsScreen() {
   const [cloning, setCloning] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [createName, setCreateName] = useState("");
-  const [createPath, setCreatePath] = useState("");
+  const [createPath, setCreatePath] = useState<string>();
   const [creating, setCreating] = useState(false);
 
   const connected = status === "connected";
+  useEffect(() => {
+    if (!showCreate || !connected) return;
+    let current = true;
+    invoke<string>("get_default_clone_path").then((path) => {
+      if (current) setCreatePath(typed => typed ?? path);
+    }).catch(() => {}); // The parent can still be entered manually.
+    return () => { current = false; };
+  }, [showCreate, connected, invoke]);
+
+  const openCreate = () => {
+    setCreatePath(undefined);
+    setShowCreate(true);
+  };
   const sorted = useMemo(
     () =>
       [...projects].sort(
@@ -212,17 +225,16 @@ export default function ProjectsScreen() {
   };
 
   const create = async () => {
-    if (!createName.trim() || !createPath.trim() || creating) return;
+    if (!createName.trim() || !createPath?.trim() || creating) return;
     const fullPath = `${createPath.trim().replace(/\/+$/, "")}/${createName.trim()}`;
     setCreating(true);
     try {
-      await invoke("create_directory", { path: fullPath });
-      await invoke("init_repo", { path: fullPath });
+      const path = await invoke<string | null>("init_repo", { path: fullPath });
       haptics.notify("success");
       setCreateName("");
       setCreatePath("");
       setShowCreate(false);
-      await openNewRepo(fullPath);
+      await openNewRepo(path ?? fullPath);
     } catch (err) {
       haptics.notify("error");
       showAlert("Create Failed", errorText(err, "Failed to create repository"));
@@ -261,7 +273,7 @@ export default function ProjectsScreen() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowCreate(true)}
+                    onClick={openCreate}
                     className="m-pressable inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-3.5 text-[13px] font-medium text-primary-foreground shadow-sm"
                   >
                     <Plus className="size-4" />
@@ -348,7 +360,7 @@ export default function ProjectsScreen() {
                 icon={Plus}
                 title="Create new repository"
                 subtitle="Initialize a new git repository on your desktop"
-                onPress={() => setShowCreate(true)}
+                onPress={openCreate}
               />
             </div>
           )}
@@ -513,13 +525,13 @@ export default function ProjectsScreen() {
             <TextInput placeholder="my-new-project" value={createName} onChange={(e) => setCreateName(e.target.value)} />
           </Field>
           <Field label="Parent Directory" hint="Directory on your desktop to create the repo in">
-            <TextInput placeholder="~/Projects" value={createPath} onChange={(e) => setCreatePath(e.target.value)} enterKeyHint="done" />
+            <TextInput placeholder="~/Projects" value={createPath ?? ""} onChange={(e) => setCreatePath(e.target.value)} enterKeyHint="done" />
           </Field>
           <div className="flex gap-3 pt-2">
             <MButton type="button" variant="outline" className="flex-1" onClick={() => setShowCreate(false)} disabled={creating}>
               Cancel
             </MButton>
-            <MButton type="submit" className="flex-1" loading={creating} disabled={!createName.trim() || !createPath.trim()}>
+            <MButton type="submit" className="flex-1" loading={creating} disabled={!createName.trim() || !createPath?.trim()}>
               {creating ? "Creating..." : "Create"}
             </MButton>
           </div>

@@ -455,7 +455,7 @@ export default function SettingsSheet({ open, onOpenChange }: SettingsSheetProps
                         <div>
                           <p className="text-sm font-medium">Default Clone Path</p>
                           <p className="text-xs text-muted-foreground">
-                            All cloned repositories will be placed in this directory.
+                            Default parent directory for creating or cloning repositories.
                           </p>
                         </div>
                         <div className="flex items-center gap-2">

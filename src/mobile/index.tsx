@@ -100,7 +100,7 @@ function MobileApp() {
   return (
     <ShortcutDock.Provider value={dock}><div className="m-app text-foreground">
       <div className="flex min-h-0 flex-1 flex-col">
-        {tab === "projects" && <ProjectsScreen />}
+        {tab === "projects" && <ProjectsScreen key={activePortalId} />}
         <Suspense fallback={null}>
           <Keep visible={tab === "git"}><GitScreen /></Keep>
           <Keep visible={tab === "assistant"}><AssistantScreen active={tab === "assistant"} /></Keep>

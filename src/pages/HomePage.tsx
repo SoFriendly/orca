@@ -55,7 +55,8 @@ export default function HomePage() {
   const [showCloneDialog, setShowCloneDialog] = useState(false);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [newRepoName, setNewRepoName] = useState("");
-  const [newRepoPath, setNewRepoPath] = useState("");
+  const [parentOverride, setNewRepoPath] = useState<string>();
+  const newRepoPath = parentOverride ?? defaultClonePath ?? "";
   const [activeSidebarItem, setActiveSidebarItem] = useState<"home" | "settings">("home");
   const [projectSearch, setProjectSearch] = useState("");
   const [showProjectSearch, setShowProjectSearch] = useState(false);
@@ -75,12 +76,6 @@ export default function HomePage() {
       setClonePath(defaultClonePath);
     }
   }, [showCloneDialog, defaultClonePath]);
-
-  useEffect(() => {
-    if (showCreateDialog && defaultClonePath && !newRepoPath) {
-      setNewRepoPath(defaultClonePath);
-    }
-  }, [showCreateDialog, defaultClonePath]);
 
   // Enforce intended sidebar width in case external styles inject inline overrides.
   useEffect(() => {
@@ -259,16 +254,18 @@ export default function HomePage() {
   };
 
   const handleCreateRepo = async () => {
-    if (!newRepoName || !newRepoPath) {
+    if (!newRepoName.trim() || !newRepoPath.trim()) {
       toast.error("Please fill in all fields");
       return;
     }
     try {
-      const fullPath = `${newRepoPath}/${newRepoName}`;
-      await invoke("init_repo", { path: fullPath });
+      const name = newRepoName.trim();
+      const fullPath = await invoke<string>("init_repo", {
+        path: `${newRepoPath.trim().replace(/\/+$/, "")}/${name}`,
+      });
       const project: Project = ensureFolders({
         id: crypto.randomUUID(),
-        name: newRepoName,
+        name,
         path: fullPath,
         lastOpened: new Date().toISOString(),
       });
@@ -277,7 +274,7 @@ export default function HomePage() {
       toast.success("Repository created successfully");
       setShowCreateDialog(false);
       setNewRepoName("");
-      setNewRepoPath("");
+      setNewRepoPath(undefined);
       navigate(`/project/${project.id}`);
     } catch (error) {
       toast.error("Failed to create repository");
@@ -329,10 +326,11 @@ export default function HomePage() {
   };
 
   const handleCreateDialogChange = (open: boolean) => {
+    if (open) void useSettingsStore.persist.rehydrate();
     setShowCreateDialog(open);
     if (!open) {
       setNewRepoName("");
-      setNewRepoPath("");
+      setNewRepoPath(undefined);
     }
   };
 
@@ -483,7 +481,7 @@ export default function HomePage() {
               </button>
 
               <button
-                onClick={() => setShowCreateDialog(true)}
+                onClick={() => handleCreateDialogChange(true)}
                 className="flex flex-1 items-start gap-2.5 rounded-lg bg-primary/[0.08] backdrop-blur-md border border-primary/[0.1] px-3 py-2.5 text-left transition-colors hover:bg-primary/[0.15]"
               >
                 <Plus className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
