@@ -2,8 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
-	<key>UIFileSharingEnabled</key><true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>
@@ -17,7 +19,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.24</string>
+	<string>0.3.25</string>
 	<key>CFBundleVersion</key>
 	<string>0.3.24</string>
 	<key>LSRequiresIPhoneOS</key>
@@ -48,6 +50,8 @@
 	<string>Tailtop</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Tailtop uses the camera to scan the pairing code shown by Tailtop on your computer.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Tailtop saves images you choose to your photo library.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

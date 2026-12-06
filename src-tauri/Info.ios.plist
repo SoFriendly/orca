@@ -9,6 +9,9 @@
 	<string>Tailtop</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Tailtop uses the camera to scan the pairing code shown by Tailtop on your computer.</string>
+	<!-- Required by WKWebView's long-press "Save to Photos"; iOS kills the app without it. -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Tailtop saves images you choose to your photo library.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
