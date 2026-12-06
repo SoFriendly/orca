@@ -183,7 +183,7 @@ export function CommandKey({ onArm }: { onArm: () => void }) {
     {...keyTap(() => {
       useUiStore.setState({ cmd: !cmd });
       if (!cmd) onArm();
-    })}>
+    }, { opensKeyboard: !cmd })}>
     <Command aria-hidden className="size-5 shrink-0" strokeWidth={2} />
   </button>;
 }
@@ -204,7 +204,7 @@ export function ShortcutNavigation({
           if (keyboardOpen)
             (document.activeElement as HTMLElement | null)?.blur();
           else onKeyboard();
-        })}
+        }, { opensKeyboard: !keyboardOpen })}
         aria-label={keyboardOpen ? "Hide keyboard" : "Show keyboard"}
         aria-pressed={keyboardOpen}
         className="m-capsule-key"

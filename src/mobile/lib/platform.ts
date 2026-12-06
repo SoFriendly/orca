@@ -63,9 +63,16 @@ export function relativeTime(timestamp: number | string | undefined): string {
  */
 const activeTouches = new Map<number, { x: number; y: number; moved: boolean }>();
 
-export function keyTap(action: () => void) {
-  return {
+export function keyTap(action: () => void, { opensKeyboard = false } = {}) {
+  const click = {
     onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
+    onClick: action,
+  };
+  // WebKit opens the software keyboard from a trusted click. Focusing a
+  // textarea during a cancelled touchend can leave it focused with no keyboard.
+  if (opensKeyboard) return click;
+  return {
+    ...click,
     onTouchStart: (e: { changedTouches: { length: number; [index: number]: { identifier: number; clientX: number; clientY: number } } }) => {
       const t = e.changedTouches[0];
       if (t) activeTouches.set(t.identifier, { x: t.clientX, y: t.clientY, moved: false });
@@ -96,7 +103,6 @@ export function keyTap(action: () => void) {
         activeTouches.delete(e.changedTouches[i].identifier);
       }
     },
-    onClick: action,
   };
 }
 

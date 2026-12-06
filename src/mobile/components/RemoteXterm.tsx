@@ -908,6 +908,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
 
   const press = (data: string) => {
     haptics.selection();
+    if (data === "/") termRef.current?.focus();
     transmit(data);
   };
 
@@ -1156,7 +1157,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
             {KEYS.map((key) => (
               <button
                 key={key.label}
-                {...keyTap(() => press(key.data))}
+                {...keyTap(() => press(key.data), { opensKeyboard: key.data === "/" })}
                 aria-label={key.aria ?? key.label}
                 className="m-capsule-key"
               >
