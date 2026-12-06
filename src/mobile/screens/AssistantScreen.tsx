@@ -4,7 +4,7 @@ import { MacWindowViewer } from "../components/MacWindowViewer";
 import { MacAppIcon } from "../components/MacAppIcon";
 import { DockApps } from "../components/DockApps";
 import DesktopSheet from "./DesktopSheet";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ClipboardPaste,
   CornerDownLeft,
@@ -135,6 +135,17 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
   const activeTabId = projectId ? activeTabByProject[projectId] : undefined;
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const activeTerminalId = activeTab?.id;
+  const resumeInput = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (active && viewer) {
+      terminalRef.current?.blur();
+      return;
+    }
+    if (active && activeTerminalId && resumeInput.current === activeTerminalId) {
+      terminalRef.current?.focus();
+    }
+    resumeInput.current = null;
+  }, [active, activeTerminalId, viewer?.key]);
 
   const setActiveTabForProject = useCallback(
     (tabId: string) => {
@@ -398,6 +409,7 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
                     ref={selected ? selectedWindowTab : undefined}
                     className="m-pressable flex h-full items-center gap-2 pl-3 pr-1 text-sm font-medium"
                     aria-pressed={selected}
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => useMacViewer.setState({ selected: window.key })}
                   >
                     <MacAppIcon icon={window.window?.icon} className="size-4 shrink-0 object-contain" />
@@ -419,19 +431,27 @@ export default function AssistantScreen({ active = true }: { active?: boolean })
         </div>
       )}
 
-      {viewer ? (active && <MacWindowViewer key={viewer.key} viewer={viewer} />) : !activeTerminalId && !starting ? (
+      {viewer && active && <MacWindowViewer key={viewer.key} viewer={viewer} />}
+      {!activeTerminalId && !starting ? !viewer && (
         <div className="m-scroll">
           <div className="m-content px-4 py-4">{active && !showLauncher && browserFilter === null && launcher}</div>
         </div>
       ) : (
-        <div className="m-bottom-inset m-bottom-flush-keys flex min-h-0 flex-1 flex-col">
+        <div
+          className={cn("m-bottom-inset m-bottom-flush-keys min-h-0 flex-1 flex-col", viewer ? "hidden" : "flex")}
+          onBlur={e => {
+            if (e.target instanceof HTMLTextAreaElement && useMacViewer.getState().selected) {
+              resumeInput.current = activeTerminalId ?? null;
+            }
+          }}
+        >
           {activeTerminalId ? (
             <RemoteXterm
               ref={terminalRef}
               key={activeTerminalId}
               terminalId={activeTerminalId}
               className="min-h-0 flex-1"
-              keyBar={active}
+              keyBar={active && !viewer}
             >
               <input
                 ref={fileInputRef}
