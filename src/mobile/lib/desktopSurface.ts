@@ -67,6 +67,7 @@ export type Viewer = {
   key: string;
   title: string;
   window?: MacWindow;
+  filePath?: string;
   movie?: { controller: AbortController; percent: number; url?: string };
   error?: string;
   portal: string | null;
@@ -127,7 +128,7 @@ export async function previewOnMac(path: string) {
     return;
   }
   existing?.movie?.controller.abort();
-  const tab = { key, title: path.split("/").pop() || path, ...ctx };
+  const tab = { key, title: path.split("/").pop() || path, filePath: path, ...ctx };
   if (isMovieFilePath(path)) {
     const controller = new AbortController();
     const update = (movie: Partial<NonNullable<Viewer["movie"]>>, error?: string) => {

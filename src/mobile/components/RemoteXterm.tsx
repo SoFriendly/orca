@@ -1,3 +1,4 @@
+import { terminalLinkLine } from "@/lib/terminalLinkLine";
 import { Sheet } from "./ui";
 import { resolveTerminalLink } from "@/lib/terminalLabel";
 import { CommandKey, ShortcutDock, ShortcutNavigation } from "./ShortcutNavigation";
@@ -284,32 +285,6 @@ function getTerminalCwd(terminalId: string): string {
     state.activeProject?.path ||
     ""
   );
-}
-
-function getLogicalLine(term: XTerm, bufferRow: number): {
-  lines: string[];
-  startRow: number;
-  full: string;
-} | null {
-  const buf = term.buffer.active;
-  if (bufferRow < 0 || bufferRow >= buf.length) return null;
-  let startRow = bufferRow;
-  while (startRow > 0) {
-    const l = buf.getLine(startRow);
-    if (!l || !l.isWrapped) break;
-    startRow--;
-  }
-  const lines: string[] = [];
-  let row = startRow;
-  while (row < buf.length) {
-    const l = buf.getLine(row);
-    if (!l) break;
-    lines.push(l.translateToString(true));
-    row++;
-    const next = buf.getLine(row);
-    if (!next || !next.isWrapped) break;
-  }
-  return { lines, startRow, full: lines.join("") };
 }
 
 function getOsc8UriAtCell(term: XTerm, col: number, bufferRow: number): string | null {
@@ -602,7 +577,7 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
     const fileLinkDisposable = !isIOS
       ? term.registerLinkProvider({
           provideLinks(bufferLineNumber, callback) {
-            const logical = getLogicalLine(term, bufferLineNumber - 1);
+            const logical = terminalLinkLine(term, bufferLineNumber - 1);
             if (!logical || !logical.full.trim()) {
               callback(undefined);
               return;
@@ -612,23 +587,10 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
               callback(undefined);
               return;
             }
-            const cum: number[] = [0];
-            for (const l of logical.lines) cum.push(cum[cum.length - 1] + l.length);
             const cwd = getTerminalCwd(terminalId);
             const result: ILink[] = parsed.map((link) => {
-              let sLine = 0;
-              for (let i = logical.lines.length - 1; i >= 0; i--) {
-                if (link.startIndex >= cum[i]) { sLine = i; break; }
-              }
-              let eLine = 0;
-              for (let i = logical.lines.length - 1; i >= 0; i--) {
-                if (link.endIndex > cum[i]) { eLine = i; break; }
-              }
               return {
-                range: {
-                  start: { x: link.startIndex - cum[sLine] + 1, y: logical.startRow + sLine + 1 },
-                  end: { x: link.endIndex - cum[eLine] + 1, y: logical.startRow + eLine + 1 },
-                },
+                range: logical.range(link.startIndex, link.endIndex),
                 text: link.text,
                 activate: () => {
                   haptics.selection();
@@ -1045,12 +1007,9 @@ const RemoteXterm = forwardRef<RemoteXtermHandle, Props>(function RemoteXterm(
               }
 
               // 4. Tap on a file path or plain URL in the logical line.
-              const logical = getLogicalLine(term, bufferRow);
+              const logical = terminalLinkLine(term, bufferRow);
               if (logical && logical.full.trim()) {
-                let offset = col;
-                for (let i = 0; i < bufferRow - logical.startRow; i++) {
-                  offset += logical.lines[i]?.length ?? 0;
-                }
+                const offset = logical.offsetAt(col);
                 const plainUrl = findPlainUrlAtOffset(logical.full, offset);
                 if (plainUrl) {
                   haptics.selection();

@@ -1,5 +1,7 @@
 // Self-check: npx tsx src/lib/fileLinks.check.ts
 import assert from "node:assert/strict";
+import xterm from "@xterm/xterm";
+import { terminalLinkLine } from "./terminalLinkLine.ts";
 import { pdfFromFileError } from "./terminalPdf.ts";
 import { findFileLinksInLine, parseFileUri, resolveFilePath, isImageFilePath } from "./fileLinks.ts";
 import { diacriticToIndex, parsePlaceholderChars, parseKittyParams } from "./kittyUnicodeAddon.ts";
@@ -68,5 +70,33 @@ assert.equal(pdfFromFileError(errorRows),
   "/Volumes/EXT/GitHub/hypnotic-engine/games/lift-line/dist/issue/lift-line-FIRST-SOUNDINGS-lowink-booklet-letter.pdf");
 assert.equal(pdfFromFileError(errorRows.slice(1)), null);
 assert.equal(pdfFromFileError(errorRows.slice(0, -2)), null);
+
+// Claude lays out inline paths with explicit line breaks and a hanging indent.
+const path = "/private/tmp/claude-501/-Volumes-EXT-GitHub-project/session/scratchpad/s1/covers3.png";
+const intro = "Here they are side by side: ";
+const split = path.indexOf("lumes");
+const cols = intro.length + split;
+const term = new xterm.Terminal({ cols, rows: 10, allowProposedApi: true });
+const write = (text: string) => new Promise<void>(done => term.write(text, done));
+const tail = path.slice(split);
+await write(intro + path.slice(0, split) + "\r\n  " + tail.slice(0, cols - 2) + "\r\n  " + tail.slice(cols - 2));
+for (const [row, col] of [[0, intro.length], [1, 4], [2, 3]]) {
+  const line = terminalLinkLine(term, row)!;
+  const [link] = findFileLinksInLine(line.full);
+  assert.equal(link.path, path);
+  const index = line.offsetAt(col);
+  assert.ok(index >= link.startIndex && index < link.endIndex);
+  const range = line.range(link.startIndex, link.endIndex);
+  assert.deepEqual(range.start, { x: intro.length + 1, y: 1 });
+  assert.deepEqual(range.end, { x: 2 + tail.slice(cols - 2).length, y: 3 });
+}
+assert.equal(terminalLinkLine(term, 1)!.offsetAt(1), -1);
+term.reset();
+await write("/a.png".padStart(cols) + "\r\n  src/b.png");
+assert.deepEqual(findFileLinksInLine(terminalLinkLine(term, 1)!.full).map(l => l.path), ["src/b.png"]);
+term.reset();
+await write("see " + path);
+assert.equal(findFileLinksInLine(terminalLinkLine(term, 1)!.full)[0].path, path);
+term.dispose();
 
 console.log("file links, terminal PDF paths, and Kitty Unicode checks passed");

@@ -7,6 +7,26 @@ import { readClipboard } from "../lib/platform";
 import { takeCommand, useUiStore } from "../stores/uiStore";
 import { macKey, surface, type Viewer } from "../lib/desktopSurface";
 import { useConnectionStore } from "../stores/connectionStore";
+import { isImageFilePath } from "@/lib/fileLinks";
+
+function FileImage({ path, title }: { path: string; title: string }) {
+  const invoke = useConnectionStore(s => s.invoke);
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    invoke<{ mime: string; base64: string }>("read_file_base64", { path })
+      .then(file => { if (active) setUrl(`data:${file.mime};base64,${file.base64}`); })
+      .catch(err => { if (active) setError(String(err)); });
+    return () => { active = false; };
+  }, [invoke, path]);
+  return <div className="flex min-h-0 flex-1 items-center justify-center p-2">
+    {error ? <p role="alert" className="text-sm text-destructive">{error}</p>
+      : url ? <img src={url} alt={title} className="max-h-full max-w-full object-contain"
+          onError={() => setError("This image could not be displayed.")} />
+      : <p role="status" className="text-sm text-muted-foreground">Opening image…</p>}
+  </div>;
+}
 
 export function MacWindowViewer({ viewer }: { viewer: Viewer }) {
   const dock = useContext(ShortcutDock);
@@ -61,6 +81,9 @@ export function MacWindowViewer({ viewer }: { viewer: Viewer }) {
             onError={() => setError("This video could not be played on this device.")} />
         : <p role="status" className="text-sm text-white">Loading video · {viewer.movie.percent}%</p>}
     </div>;
+  }
+  if ((viewer.error || (error && !frame)) && viewer.filePath && isImageFilePath(viewer.filePath)) {
+    return <FileImage key={viewer.filePath} path={viewer.filePath} title={viewer.title} />;
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">

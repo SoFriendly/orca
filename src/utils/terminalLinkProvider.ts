@@ -1,3 +1,4 @@
+import { terminalLinkLine } from "@/lib/terminalLinkLine";
 import type { ILinkProvider, ILink, Terminal } from "@xterm/xterm";
 import { invoke } from "@tauri-apps/api/core";
 import { findFileLinksInLine, resolveFilePath, type ParsedFileLink } from "@/lib/fileLinks";
@@ -102,19 +103,12 @@ export class FilePathLinkProvider implements ILinkProvider {
     bufferLineNumber: number,
     callback: (links: ILink[] | undefined) => void
   ): void {
-    const buffer = this.terminal.buffer.active;
-    // bufferLineNumber is 1-based, convert to 0-based for buffer access
-    const lineIndex = bufferLineNumber - 1;
-    const line = buffer.getLine(lineIndex);
-
+    const line = terminalLinkLine(this.terminal, bufferLineNumber - 1);
     if (!line) {
       callback(undefined);
       return;
     }
-
-    // Collect the full logical line by joining wrapped lines
-    const [lineContents, startLineIndex] = this.getWrappedLineContent(lineIndex);
-    const fullContent = lineContents.join('');
+    const fullContent = line.full;
 
     // Skip empty lines
     if (!fullContent.trim()) {
@@ -123,9 +117,9 @@ export class FilePathLinkProvider implements ILinkProvider {
     }
 
     // Check cache first (keyed by start of logical line)
-    const cached = this.cache.get(startLineIndex);
+    const cached = this.cache.get(line.first);
     if (cached && cached.lineContent === fullContent) {
-      callback(this.createLinks(cached.links, startLineIndex, lineContents));
+      callback(this.createLinks(cached.links, line));
       return;
     }
 
@@ -133,79 +127,19 @@ export class FilePathLinkProvider implements ILinkProvider {
     const links = this.parseLine(fullContent);
 
     // Cache the result
-    this.cache.set(startLineIndex, { lineContent: fullContent, links });
+    this.cache.set(line.first, { lineContent: fullContent, links });
 
-    callback(this.createLinks(links, startLineIndex, lineContents));
-  }
-
-  /**
-   * Get the full content of a logical line by joining wrapped lines.
-   * Returns [array of line strings, starting buffer line index (0-based)].
-   */
-  private getWrappedLineContent(lineIndex: number): [string[], number] {
-    const buffer = this.terminal.buffer.active;
-
-    // Walk up to find the start of the logical line
-    let startIdx = lineIndex;
-    while (startIdx > 0) {
-      const l = buffer.getLine(startIdx);
-      if (!l || !l.isWrapped) break;
-      startIdx--;
-    }
-
-    // Collect all lines in this logical line
-    const lines: string[] = [];
-    let idx = startIdx;
-    while (idx < buffer.length) {
-      const l = buffer.getLine(idx);
-      if (!l) break;
-      lines.push(l.translateToString(true));
-      idx++;
-      const nextLine = buffer.getLine(idx);
-      if (!nextLine || !nextLine.isWrapped) break;
-    }
-
-    return [lines, startIdx];
+    callback(this.createLinks(links, line));
   }
 
   private parseLine(lineContent: string): CachedLink[] {
     return findFileLinksInLine(lineContent);
   }
 
-  private createLinks(cachedLinks: CachedLink[], startLineIndex: number, lineContents: string[]): ILink[] {
-    // Build cumulative lengths for mapping string index to line/col
-    const cumulativeLengths: number[] = [0];
-    for (let i = 0; i < lineContents.length; i++) {
-      cumulativeLengths.push(cumulativeLengths[i] + lineContents[i].length);
-    }
-
+  private createLinks(cachedLinks: CachedLink[], line: NonNullable<ReturnType<typeof terminalLinkLine>>): ILink[] {
     return cachedLinks.map(cached => {
-      // Find which line the start index falls on
-      let startLine = 0;
-      for (let i = lineContents.length - 1; i >= 0; i--) {
-        if (cached.startIndex >= cumulativeLengths[i]) {
-          startLine = i;
-          break;
-        }
-      }
-      const startCol = cached.startIndex - cumulativeLengths[startLine];
-
-      // Find which line the end index falls on
-      let endLine = 0;
-      for (let i = lineContents.length - 1; i >= 0; i--) {
-        if (cached.endIndex > cumulativeLengths[i]) {
-          endLine = i;
-          break;
-        }
-      }
-      const endCol = cached.endIndex - cumulativeLengths[endLine];
-
       return {
-        range: {
-          // xterm ranges are 1-based, so +1 for both x and y
-          start: { x: startCol + 1, y: startLineIndex + startLine + 1 },
-          end: { x: endCol + 1, y: startLineIndex + endLine + 1 },
-        },
+        range: line.range(cached.startIndex, cached.endIndex),
         text: cached.text,
         activate: (event: MouseEvent, _text: string) => {
           // Require Cmd (Mac) or Ctrl (Windows/Linux) + Click to open
