@@ -35,6 +35,20 @@ const KNOWN_ASSISTANTS: CodingAssistant[] = [
     icon: "Bot",
   },
   {
+    id: "pi",
+    name: "Pi",
+    command: "pi",
+    installed: false,
+    icon: "Bot",
+  },
+  {
+    id: "freehand",
+    name: "Freehand",
+    command: "freehand",
+    installed: false,
+    icon: "Bot",
+  },
+  {
     id: "shell",
     name: "Shell",
     command: "",

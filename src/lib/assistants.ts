@@ -43,6 +43,27 @@ export const BUILT_IN_ASSISTANTS: AssistantDefinition[] = [
     docsUrl: "https://opencode.ai/docs",
     isBuiltIn: true,
   },
+  {
+    id: "pi",
+    name: "Pi",
+    command: "pi",
+    description: "Minimal, extensible terminal coding agent",
+    installCommand: "npm install -g @mariozechner/pi-coding-agent",
+    docsUrl: "https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent",
+    isBuiltIn: true,
+  },
+  {
+    id: "freehand",
+    name: "Freehand",
+    command: "freehand",
+    description: "Microsoft's minimal agent harness: one bash tool, model-managed context",
+    // Freehand does not support native Windows yet; pip works under WSL2.
+    installCommand: isWindows
+      ? "pip install freehand-ai"
+      : "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh",
+    docsUrl: "https://microsoft.github.io/FreeHand/",
+    isBuiltIn: true,
+  },
 ];
 
 export function getAllAssistants(

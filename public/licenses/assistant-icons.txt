@@ -22,3 +22,5 @@ SOFTWARE.
 
 Claude Code, Antigravity, and Codex artwork from https://github.com/lobehub/lobe-icons
 OpenCode logo from https://opencode.ai/brand
+Pi logo from https://github.com/microsoft/FreeHand (docs/assets/src/logos/pi.svg, MIT)
+Freehand icon from https://github.com/microsoft/FreeHand (desktop/build/icon.png, MIT)

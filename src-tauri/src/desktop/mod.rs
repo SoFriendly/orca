@@ -859,7 +859,7 @@ fn spawn_terminal(
     let executable = shell.split_whitespace().next().unwrap_or("")
         .rsplit(['/', '\\']).next().unwrap_or("");
     let executable = executable.strip_suffix(".exe").unwrap_or(executable);
-    let assistant_command = ["claude", "agy", "antigravity", "codex", "opencode"]
+    let assistant_command = ["claude", "agy", "antigravity", "codex", "opencode", "pi", "freehand"]
         .into_iter().find(|name| executable.eq_ignore_ascii_case(name));
     let terminal_type = if is_assistant == Some(true) || assistant_command.is_some() {
         "assistant".to_owned()
@@ -2789,6 +2789,16 @@ fn check_installed_assistants() -> Result<Vec<String>, String> {
         installed.push("opencode".to_string());
     }
 
+    // Check for Pi coding agent
+    if command_exists("pi") {
+        installed.push("pi".to_string());
+    }
+
+    // Check for Microsoft Freehand
+    if command_exists("freehand") {
+        installed.push("freehand".to_string());
+    }
+
     Ok(installed)
 }
 
@@ -2991,6 +3001,14 @@ fn install_assistant(command: String) -> Result<String, String> {
         }
         "codex" => "npm install -g @openai/codex",
         "opencode" => "curl -fsSL https://opencode.ai/install | bash",
+        "pi" => "npm install -g @mariozechner/pi-coding-agent",
+        "freehand" => {
+            if cfg!(target_os = "windows") {
+                "pip install freehand-ai"
+            } else {
+                "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh"
+            }
+        }
         _ => return Err(format!("Unknown assistant: {}", command)),
     };
 
