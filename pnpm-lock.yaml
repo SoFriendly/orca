@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@xterm/addon-webgl@0.20.0-beta.332':
-    hash: cba3b7d219779b1b67587a8c2d928457e581ead6ed655001100cd00db49a43cf
-    path: patches/@xterm__addon-webgl@0.20.0-beta.332.patch
+  '@xterm/addon-webgl@0.20.0-beta.333':
+    hash: 617cb97bd1355e739a77dd4e89cb7c65869e39854d4463f62ef47a37b98ecea1
+    path: patches/@xterm__addon-webgl@0.20.0-beta.333.patch
 
 importers:
 
@@ -92,23 +92,23 @@ importers:
         specifier: ^1.5.6
         version: 1.5.6
       '@xterm/addon-fit':
-        specifier: 0.12.0-beta.335
-        version: 0.12.0-beta.335(@xterm/xterm@6.1.0-beta.339)
+        specifier: 0.12.0-beta.336
+        version: 0.12.0-beta.336(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-image':
-        specifier: 0.10.0-beta.334
-        version: 0.10.0-beta.334(@xterm/xterm@6.1.0-beta.339)
+        specifier: 0.10.0-beta.335
+        version: 0.10.0-beta.335(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-unicode11':
-        specifier: 0.10.0-beta.333
-        version: 0.10.0-beta.333(@xterm/xterm@6.1.0-beta.339)
+        specifier: 0.10.0-beta.334
+        version: 0.10.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-web-links':
-        specifier: 0.13.0-beta.333
-        version: 0.13.0-beta.333(@xterm/xterm@6.1.0-beta.339)
+        specifier: 0.13.0-beta.334
+        version: 0.13.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-webgl':
-        specifier: 0.20.0-beta.332
-        version: 0.20.0-beta.332(patch_hash=cba3b7d219779b1b67587a8c2d928457e581ead6ed655001100cd00db49a43cf)(@xterm/xterm@6.1.0-beta.339)
+        specifier: 0.20.0-beta.333
+        version: 0.20.0-beta.333(patch_hash=617cb97bd1355e739a77dd4e89cb7c65869e39854d4463f62ef47a37b98ecea1)(@xterm/xterm@6.1.0-beta.340)
       '@xterm/xterm':
-        specifier: 6.1.0-beta.339
-        version: 6.1.0-beta.339
+        specifier: 6.1.0-beta.340
+        version: 6.1.0-beta.340
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -1653,33 +1653,33 @@ packages:
       oxc-transform-react:
         optional: true
 
-  '@xterm/addon-fit@0.12.0-beta.335':
-    resolution: {integrity: sha512-9Vq68k+fqqybegkIx9CTojoEbf7DmsflWGd58wt5Po1gWEt6KgxCR64LsNK+b3rDJTYzfMb5qspa2cGJd455VQ==}
+  '@xterm/addon-fit@0.12.0-beta.336':
+    resolution: {integrity: sha512-GaP1onQgAR6DD7vSqg6Yv+RgPpWNweu0nAgjV2/iNCfxSK77K7McV4Z6K1g9NBl2WO5Y8LcHm4Ei9WAni44qXg==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.339
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/addon-image@0.10.0-beta.334':
-    resolution: {integrity: sha512-W2UiGkxAJJRn0mkflcvQAfPGAYkQUIfipnkxq6feVDDyT2hReeo6HZwux1OnbMJ3kefXtRlkulQ97PhBHR7Grw==}
+  '@xterm/addon-image@0.10.0-beta.335':
+    resolution: {integrity: sha512-7iGE2455YETmJF+BePQthrC9MKdeMHZ+usY9j4G/U8l8wu7bCukgvAsWu0y1vQYW8UN1s6GQFOESqEhdvVwuew==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.339
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/addon-unicode11@0.10.0-beta.333':
-    resolution: {integrity: sha512-gpTMOtyK0o5gFxQC1p9eErP7txDEZ9HJSAMqnFyi3y2kadb8bwzqGHq/OugT0kzihitjtNP7qnlV/HUTu7Fyog==}
+  '@xterm/addon-unicode11@0.10.0-beta.334':
+    resolution: {integrity: sha512-fTuRLTlQkjLWQ/csZCgC5W+W8HmfT12bg+6oiQySTyPLmfqVWd0I1I9WIYcB24YKAsY6CjfBExPz/VSwe1OTaw==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.339
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/addon-web-links@0.13.0-beta.333':
-    resolution: {integrity: sha512-vcOYaB8lNrTlXiLzrJGqtrsWdXmmxy/jfuwfpbWU81W9PiBmsslsZ96hmch50IH5LFS1X2PvXOZPSGqCuXVJ8w==}
+  '@xterm/addon-web-links@0.13.0-beta.334':
+    resolution: {integrity: sha512-D3tMxeJJnF5RPJsdEdCCXyO5JgmdSDV4KFRO8xypqZL5FIHH1GnVNjxGCH082VYIWayeDIENd372lVNV+BiW4w==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.339
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/addon-webgl@0.20.0-beta.332':
-    resolution: {integrity: sha512-RAXxe8y9LDiSRyuwl0r8ifWnBdXwEyDhPXRnTzBkFvzEGLTviw7YqbNJEbETXkHssknGHajtLL29kagPP8ndLg==}
+  '@xterm/addon-webgl@0.20.0-beta.333':
+    resolution: {integrity: sha512-XtI5fOB4rpnaTGMZKjpapCY9a1p/lJzRnPQK6J85WPTySEZbeVax04G3Nkd35HFtXrGC26xRMQlFQEmsE8DbeQ==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.339
+      '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/xterm@6.1.0-beta.339':
-    resolution: {integrity: sha512-qOwEyAmL4zpcI35I8AszEQLW+y1j5fMLV5bgvud8zhI1aUE5sbu2llLsPqQj7uilwUdkHZnKCHZQK6J8hRQxdQ==}
+  '@xterm/xterm@6.1.0-beta.340':
+    resolution: {integrity: sha512-lZcQAUI/CRT5MktEUmmEOo+MIDSEJjuHB2FxNNyJocr9jX114w2r5NL+xgTmCUmXE3YvzC79OnXOvBkLfVs8Gw==}
 
   ansi-regex@5.0.1:
     resolution: {integrity: sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==}
@@ -3882,27 +3882,27 @@ snapshots:
       '@rolldown/pluginutils': 1.0.1
       vite: 8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)
 
-  '@xterm/addon-fit@0.12.0-beta.335(@xterm/xterm@6.1.0-beta.339)':
+  '@xterm/addon-fit@0.12.0-beta.336(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.339
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-image@0.10.0-beta.334(@xterm/xterm@6.1.0-beta.339)':
+  '@xterm/addon-image@0.10.0-beta.335(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.339
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-unicode11@0.10.0-beta.333(@xterm/xterm@6.1.0-beta.339)':
+  '@xterm/addon-unicode11@0.10.0-beta.334(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.339
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-web-links@0.13.0-beta.333(@xterm/xterm@6.1.0-beta.339)':
+  '@xterm/addon-web-links@0.13.0-beta.334(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.339
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-webgl@0.20.0-beta.332(patch_hash=cba3b7d219779b1b67587a8c2d928457e581ead6ed655001100cd00db49a43cf)(@xterm/xterm@6.1.0-beta.339)':
+  '@xterm/addon-webgl@0.20.0-beta.333(patch_hash=617cb97bd1355e739a77dd4e89cb7c65869e39854d4463f62ef47a37b98ecea1)(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.339
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/xterm@6.1.0-beta.339': {}
+  '@xterm/xterm@6.1.0-beta.340': {}
 
   ansi-regex@5.0.1: {}
 
