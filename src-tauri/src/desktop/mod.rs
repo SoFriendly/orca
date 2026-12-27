@@ -4272,6 +4272,133 @@ fn parse_final_response(content: &str) -> NltResponse {
     NltResponse { command, explanation: None }
 }
 
+/// Cap tool output without splitting a UTF-8 character.
+fn truncate_tool_output(mut output: String) -> String {
+    const MAX_BYTES: usize = 30_000;
+    if output.len() > MAX_BYTES {
+        let mut end = MAX_BYTES;
+        while !output.is_char_boundary(end) {
+            end -= 1;
+        }
+        output.truncate(end);
+        output.push_str("\n... (output truncated)");
+    }
+    output
+}
+
+/// Concatenate the assistant text from a Responses API `output` array.
+fn responses_output_text(output: &[serde_json::Value]) -> String {
+    output.iter()
+        .filter(|item| item["type"] == "message")
+        .filter_map(|item| item["content"].as_array())
+        .flatten()
+        .filter(|part| part["type"] == "output_text")
+        .filter_map(|part| part["text"].as_str())
+        .collect()
+}
+
+/// Run the NLT tool loop on OpenAI's Responses API. Current OpenAI reasoning models
+/// reject function tools on Chat Completions.
+/// `progress` receives (status, message, tool_name, iteration).
+async fn openai_nlt_request(
+    client: &reqwest::Client,
+    api_key: &str,
+    config: &ProviderConfig,
+    system_prompt: &str,
+    user_msg: &str,
+    cwd: &str,
+    progress: impl Fn(&str, String, Option<String>, usize),
+) -> Result<NltResponse, String> {
+    let max_iterations = 8;
+    let started = std::time::Instant::now();
+    let timeout = Duration::from_secs(30);
+
+    let tools: Vec<serde_json::Value> = build_nlt_tools().into_iter().map(|t| serde_json::json!({
+        "type": "function",
+        "name": t.function.name,
+        "description": t.function.description,
+        "parameters": t.function.parameters,
+        // Responses defaults to strict, which doesn't allow our optional parameters
+        "strict": false,
+    })).collect();
+    let mut input = vec![serde_json::json!({ "role": "user", "content": user_msg })];
+
+    for iteration in 0..max_iterations {
+        if started.elapsed() > timeout {
+            let message = "Request timed out after 30 seconds".to_string();
+            progress("error", message.clone(), None, iteration);
+            return Err(message);
+        }
+
+        let response = client
+            .post("https://api.openai.com/v1/responses")
+            .bearer_auth(api_key)
+            .json(&serde_json::json!({
+                "model": config.nlt_model,
+                "instructions": system_prompt,
+                "input": input,
+                "tools": tools,
+                "reasoning": { "effort": "low" },
+                "max_output_tokens": config.nlt_max_tokens,
+                // Nothing is stored server-side, so reasoning is replayed from its encrypted form
+                "store": false,
+                "include": ["reasoning.encrypted_content"],
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+
+        if !response.status().is_success() {
+            let error_text = response.text().await.unwrap_or_default();
+            return Err(format!("API error: {}", error_text));
+        }
+
+        let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+        if body["status"] != "completed" {
+            let reason = body["incomplete_details"]["reason"].as_str()
+                .or_else(|| body["error"]["message"].as_str())
+                .unwrap_or("unknown reason");
+            return Err(format!("AI response did not complete: {}", reason));
+        }
+        let output = body["output"].as_array().cloned().unwrap_or_default();
+
+        let calls: Vec<(String, String, String)> = output.iter()
+            .filter(|item| item["type"] == "function_call")
+            .map(|item| {
+                let field = |key: &str| item[key].as_str().unwrap_or_default().to_string();
+                (field("call_id"), field("name"), field("arguments"))
+            })
+            .collect();
+
+        if calls.is_empty() {
+            let text = responses_output_text(&output);
+            if text.trim().is_empty() {
+                return Err("No response from AI".to_string());
+            }
+            let nlt_response = parse_final_response(&text);
+            progress("done", "Command ready".into(), None, iteration + 1);
+            println!("[NLT] Final response: {:?}", nlt_response);
+            return Ok(nlt_response);
+        }
+
+        // Reasoning items must be passed back unchanged alongside their tool calls
+        input.extend(output);
+        for (call_id, name, arguments) in calls {
+            println!("[NLT] OpenAI tool call: {}({})", name, arguments);
+            progress("tool_call", format!("Calling {}...", name), Some(name.clone()), iteration + 1);
+            let result = truncate_tool_output(execute_tool_call(&name, &arguments, cwd));
+            input.push(serde_json::json!({
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": result,
+            }));
+        }
+    }
+
+    progress("error", "Too many tool-calling iterations".into(), None, max_iterations);
+    Err("AI used too many tool calls without producing a final answer".to_string())
+}
+
 #[tauri::command]
 async fn ai_shell_command(
     request: String,
@@ -4471,8 +4598,22 @@ async fn ai_shell_command(
             iteration: max_iterations,
         });
         Err("AI used too many tool calls without producing a final answer".to_string())
+    } else if provider_str == "openai" {
+        // --- OpenAI Responses API path ---
+        openai_nlt_request(
+            &client, &api_key, &prov_config, &system_prompt, &user_msg, &cwd,
+            |status, message, tool_name, iteration| {
+                let _ = app_handle.emit("nlt-progress", NltProgressEvent {
+                    request_id: request_id.clone(),
+                    status: status.into(),
+                    message,
+                    tool_name,
+                    iteration,
+                });
+            },
+        ).await
     } else {
-        // --- OpenAI-compatible path (Groq, OpenAI) ---
+        // --- OpenAI-compatible Chat Completions path (Groq) ---
         let mut messages = vec![
             AiMessage::system(&system_prompt),
             AiMessage::user(&user_msg),
@@ -4962,4 +5103,57 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod nlt_tests {
+    use super::*;
+
+    #[test]
+    fn truncates_tool_output_on_char_boundary() {
+        assert_eq!(truncate_tool_output("short".into()), "short");
+        // 3-byte characters offset by one, so byte 30,000 falls inside a character
+        let result = truncate_tool_output(format!("a{}", "€".repeat(10_001)));
+        assert!(result.ends_with("€\n... (output truncated)"));
+    }
+
+    #[test]
+    fn reads_only_message_text_from_responses_output() {
+        let output = vec![
+            serde_json::json!({ "type": "reasoning", "summary": [], "encrypted_content": "x" }),
+            serde_json::json!({ "type": "message", "content": [
+                { "type": "output_text", "text": "{\"command\":" },
+                { "type": "output_text", "text": "\"ls\"}" },
+            ]}),
+        ];
+        assert_eq!(parse_final_response(&responses_output_text(&output)).command, "ls");
+    }
+
+    /// Calls the real API: `OPENAI_API_KEY=... cargo test live_openai_nlt -- --ignored`
+    #[tokio::test]
+    #[ignore]
+    async fn live_openai_nlt() {
+        let api_key = std::env::var("OPENAI_API_KEY").expect("OPENAI_API_KEY");
+        let cwd = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let prompt = build_nlt_system_prompt("zsh", "", "");
+        let run = |model: &'static str| {
+            let (api_key, prompt) = (&api_key, &prompt);
+            async move {
+                let mut config = get_provider_config("openai");
+                config.nlt_model = model.into();
+                let tool_calls = std::sync::atomic::AtomicUsize::new(0);
+                let response = openai_nlt_request(
+                    &http_client(), api_key, &config, prompt,
+                    "User request: run this project's desktop app in dev mode", cwd,
+                    |status, _, _, _| if status == "tool_call" {
+                        tool_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    },
+                ).await.unwrap();
+                println!("{model}: {response:?}");
+                assert!(tool_calls.into_inner() > 0, "{model} used no tools");
+                assert!(response.command.contains("tauri"), "{model}: {}", response.command);
+            }
+        };
+        tokio::join!(run("gpt-6.2-sol"), run("gpt-6-luna"));
+    }
 }
