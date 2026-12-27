@@ -16,6 +16,10 @@ assert.deepEqual(
   { path: "/Users/atlas/my file.ts", line: 42, endLine: undefined, column: 7 },
 );
 assert.equal(parseFileUri("https://example.com/a.ts"), null);
+// Codex puts the computer's name in the host position.
+assert.equal(parseFileUri("file://atlas/Users/atlas/a%20b.png")?.path, "/Users/atlas/a b.png");
+assert.equal(parseFileUri("file://localhost/tmp/a.ts")?.path, "/tmp/a.ts");
+assert.equal(parseFileUri("file://atlas"), null);
 
 // findFileLinksInLine: absolute, home, relative, line:col, #L, images
 const line = "See /Volumes/EXT/GitHub/orca/src/App.tsx:10:4 and ~/shots/demo.png and src/mobile/mobile.css#L325-L340";

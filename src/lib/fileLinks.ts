@@ -92,10 +92,10 @@ export function parseFileUri(uri: string): {
 } | null {
   if (!uri.toLowerCase().startsWith("file://")) return null;
   let rest = uri.slice("file://".length);
-  // Strip localhost host if present: file://localhost/foo -> /foo
-  if (rest.toLowerCase().startsWith("localhost/")) {
-    rest = rest.slice("localhost".length);
-  }
+  // Drop the host, which is not part of the path. Codex writes this computer's
+  // name there (file://atlas/Users/...), others write localhost or nothing.
+  const slash = rest.indexOf("/");
+  rest = slash < 0 ? "" : rest.slice(slash);
   let hash = "";
   const hashIdx = rest.indexOf("#");
   if (hashIdx >= 0) {
